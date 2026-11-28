@@ -60,7 +60,7 @@
     "type": "function",
     "z": "br_tab",
     "name": "Podium State",
-    "func": "// ---- tuning ----\nconst RELEASE_GRACE_MS = 500;   // hand-off debounce: raw 0 must hold this long\nconst OFFLINE_MS       = 5000;  // no packets for this long -> force off\nconst WATCHDOG_MS      = 1000;  // offline check interval (boards repeat ~1 s)\n\nvar st = context.get(\"st\");\nvar watchdog = context.get(\"watchdog\");\nif (!st || !watchdog) {\n    st = {};\n    for (var i = 1; i <= 4; i++) {\n        st[i] = { raw: 0, effective: 0, lastSeen: 0, timer: null };\n    }\n    context.set(\"st\", st);\n\n    watchdog = setInterval(function () {\n        var now = Date.now();\n        var changedId = 0;\n        for (var i = 1; i <= 4; i++) {\n            var q = st[i];\n            if (q.effective === 1 && now - q.lastSeen > OFFLINE_MS) {\n                q.effective = 0;\n                node.warn(\"podium \" + i + \" offline\");\n                changedId = changedId || i;\n            }\n        }\n        updateStatus();\n        if (changedId) { node.send(makeStateMsg(changedId)); }\n    }, WATCHDOG_MS);\n    context.set(\"watchdog\", watchdog);\n\n    node.on(\"close\", function () {\n        clearInterval(watchdog);\n        for (var i = 1; i <= 4; i++) {\n            if (st[i].timer) { clearTimeout(st[i].timer); }\n        }\n        context.set(\"st\", undefined);\n        context.set(\"watchdog\", undefined);\n    });\n}\n\nfunction makeStateMsg(changed) {\n    var pods = [0, 0, 0, 0];\n    var n = 0;\n    for (var i = 1; i <= 4; i++) {\n        pods[i - 1] = st[i].effective;\n        n += st[i].effective;\n    }\n    return { topic: \"state\", N: n, podiums: pods, changed: changed };\n}\n\nfunction updateStatus() {\n    var pods = [0, 0, 0, 0];\n    var n = 0;\n    for (var i = 1; i <= 4; i++) {\n        pods[i - 1] = st[i].effective;\n        n += st[i].effective;\n    }\n    node.status({\n        fill: n === 4 ? \"red\" : (n > 0 ? \"green\" : \"grey\"),\n        shape: \"dot\",\n        text: \"N=\" + n + \" [\" + pods.join(\" \") + \"]\"\n    });\n}\n\n// Real OSC input (topic \"touch\") and simulated injects (topic \"sim\")\n// are handled identically.\nvar podium;\nvar touched;\nif (msg.topic === \"touch\" || msg.topic === \"sim\") {\n    podium = parseInt(msg.podium, 10);\n    touched = msg.touched ? 1 : 0;\n} else {\n    return null;\n}\nif (!(podium >= 1 && podium <= 4)) { return null; }\n\nvar p = st[podium];\np.lastSeen = Date.now();\n\nif (touched === 1) {\n    p.raw = 1;\n    if (p.timer) { clearTimeout(p.timer); p.timer = null; }\n    if (p.effective === 1) {\n        updateStatus();\n        return null;                       // repeat, no change\n    }\n    p.effective = 1;                       // hand on: immediate\n    updateStatus();\n    return makeStateMsg(podium);\n}\n\n// touched === 0: start release-grace timer (repeated 0s don't extend it)\np.raw = 0;\nif (p.effective === 1 && !p.timer) {\n    p.timer = setTimeout(function () {\n        p.timer = null;\n        if (p.raw === 0 && p.effective === 1) {\n            p.effective = 0;\n            updateStatus();\n            node.send(makeStateMsg(podium));\n        }\n    }, RELEASE_GRACE_MS);\n}\nupdateStatus();\nreturn null;",
+    "func": "// ---- tuning ----\nconst RELEASE_GRACE_MS = 500;   // hand-off debounce: raw 0 must hold this long\nconst OFFLINE_MS       = 5000;  // no packets for this long -> force off\nconst WATCHDOG_MS      = 1000;  // offline check interval (boards repeat ~1 s)\n\nvar st = context.get(\"st\");\nvar watchdog = context.get(\"watchdog\");\nif (!st || !watchdog) {\n    st = {};\n    for (var i = 1; i <= 6; i++) {\n        st[i] = { raw: 0, effective: 0, lastSeen: 0, timer: null };\n    }\n    context.set(\"st\", st);\n\n    watchdog = setInterval(function () {\n        var now = Date.now();\n        var changedId = 0;\n        for (var i = 1; i <= 6; i++) {\n            var q = st[i];\n            if (q.effective === 1 && now - q.lastSeen > OFFLINE_MS) {\n                q.effective = 0;\n                node.warn(\"podium \" + i + \" offline\");\n                changedId = changedId || i;\n            }\n        }\n        updateStatus();\n        if (changedId) { node.send(makeStateMsg(changedId)); }\n    }, WATCHDOG_MS);\n    context.set(\"watchdog\", watchdog);\n\n    node.on(\"close\", function () {\n        clearInterval(watchdog);\n        for (var i = 1; i <= 6; i++) {\n            if (st[i].timer) { clearTimeout(st[i].timer); }\n        }\n        context.set(\"st\", undefined);\n        context.set(\"watchdog\", undefined);\n    });\n}\n\nfunction makeStateMsg(changed) {\n    var pods = [0, 0, 0, 0, 0, 0];\n    var n = 0;\n    for (var i = 1; i <= 6; i++) {\n        pods[i - 1] = st[i].effective;\n        n += st[i].effective;\n    }\n    return { topic: \"state\", N: n, podiums: pods, changed: changed };\n}\n\nfunction updateStatus() {\n    var pods = [0, 0, 0, 0, 0, 0];\n    var n = 0;\n    for (var i = 1; i <= 6; i++) {\n        pods[i - 1] = st[i].effective;\n        n += st[i].effective;\n    }\n    node.status({\n        fill: n === 6 ? \"red\" : (n > 0 ? \"green\" : \"grey\"),\n        shape: \"dot\",\n        text: \"N=\" + n + \" [\" + pods.join(\" \") + \"]\"\n    });\n}\n\n// Real OSC input (topic \"touch\") and simulated injects (topic \"sim\")\n// are handled identically.\nvar podium;\nvar touched;\nif (msg.topic === \"touch\" || msg.topic === \"sim\") {\n    podium = parseInt(msg.podium, 10);\n    touched = msg.touched ? 1 : 0;\n} else {\n    return null;\n}\nif (!(podium >= 1 && podium <= 6)) { return null; }\n\nvar p = st[podium];\np.lastSeen = Date.now();\n\nif (touched === 1) {\n    p.raw = 1;\n    if (p.timer) { clearTimeout(p.timer); p.timer = null; }\n    if (p.effective === 1) {\n        updateStatus();\n        return null;                       // repeat, no change\n    }\n    p.effective = 1;                       // hand on: immediate\n    updateStatus();\n    return makeStateMsg(podium);\n}\n\n// touched === 0: start release-grace timer (repeated 0s don't extend it)\np.raw = 0;\nif (p.effective === 1 && !p.timer) {\n    p.timer = setTimeout(function () {\n        p.timer = null;\n        if (p.raw === 0 && p.effective === 1) {\n            p.effective = 0;\n            updateStatus();\n            node.send(makeStateMsg(podium));\n        }\n    }, RELEASE_GRACE_MS);\n}\nupdateStatus();\nreturn null;",
     "outputs": 1,
     "noerr": 0,
     "initialize": "",
@@ -72,7 +72,8 @@
       [
         "br_scene",
         "br_dbg_state",
-        "br_summary"
+        "br_summary",
+        "br_resolume"
       ]
     ]
   },
@@ -81,7 +82,7 @@
     "type": "function",
     "z": "br_tab",
     "name": "Scene Logic",
-    "func": "// Keeps the last podium state; a \"resend\" topic re-emits the whole\n// scene so apps that start late can catch up. The full scene is\n// emitted on every input (state changes are rare).\nvar last = context.get(\"last\") || { N: 0, podiums: [0, 0, 0, 0] };\nvar finale = context.get(\"finale\") || false;\n\nif (msg.topic === \"state\") {\n    last = { N: msg.N, podiums: msg.podiums.slice() };\n    context.set(\"last\", last);\n} else if (msg.topic !== \"resend\") {\n    return null;\n}\n\nvar N = last.N;\nvar podiums = last.podiums;\n\n// Finale holds while all four hands are on; no timeout.\nfinale = (N === 4);\ncontext.set(\"finale\", finale);\n\nvar BRAIN_SCENES = [\"idle\", \"stress3\", \"stress2\", \"stress1\", \"finale\"];\nvar EYE_SCENES   = [\"panic\", \"stress3\", \"stress2\", \"stress1\", \"finale\"];\nvar EYE_STRESS   = [4, 3, 2, 1, 0];\n\nvar msgs = [];\nmsgs.push({ target: \"state\",   address: \"/brain/n\",       args: [N] });\nfor (var i = 0; i < 4; i++) {\n    msgs.push({ target: \"podiums\", address: \"/podium/\" + (i + 1) + \"/screen\", args: [podiums[i] ? 0 : 1] });\n    msgs.push({ target: \"pulse\",   address: \"/pulse/\" + (i + 1) + \"/mode\",    args: [podiums[i] ? \"heartbeat\" : \"white\"] });\n    msgs.push({ target: \"crt\",     address: \"/crt/bank/\" + (i + 1),            args: [podiums[i] ? 0 : 1] });\n}\nmsgs.push({ target: \"crt\",     address: \"/crt/banks_off\", args: [N] });\nmsgs.push({ target: \"brain\",   address: \"/lx/channel/9/activePattern\", args: [Math.min(N, 3)] });\nmsgs.push({ target: \"brain\",   address: \"/brain/scene\",   args: [BRAIN_SCENES[N]] });\nmsgs.push({ target: \"brain\",   address: \"/brain/level\",   args: [N] });\nmsgs.push({ target: \"eyes\",    address: \"/eyes/stress\",   args: [EYE_STRESS[N]] });\nmsgs.push({ target: \"eyes\",    address: \"/eyes/scene\",    args: [EYE_SCENES[N]] });\nmsgs.push({ target: \"state\",   address: \"/finale\",        args: [finale ? 1 : 0] });\n\nreturn [msgs];",
+    "func": "// Keeps the last podium state; a \"resend\" topic re-emits the whole\n// scene so apps that start late can catch up. The full scene is\n// emitted on every input (state changes are rare).\nvar last = context.get(\"last\") || { N: 0, podiums: [0, 0, 0, 0] };\nvar finale = context.get(\"finale\") || false;\n\nif (msg.topic === \"state\") {\n    last = { N: msg.N, podiums: msg.podiums.slice() };\n    context.set(\"last\", last);\n} else if (msg.topic !== \"resend\") {\n    return null;\n}\n\nvar N = Math.min(last.N, 4);   // scenes only defined for 0-4\nvar podiums = last.podiums;\n\n// Finale holds while all four hands are on; no timeout.\nfinale = (N >= 4);\ncontext.set(\"finale\", finale);\n\nvar BRAIN_SCENES = [\"idle\", \"stress3\", \"stress2\", \"stress1\", \"finale\"];\nvar EYE_SCENES   = [\"panic\", \"stress3\", \"stress2\", \"stress1\", \"finale\"];\nvar EYE_STRESS   = [4, 3, 2, 1, 0];\n\nvar msgs = [];\nmsgs.push({ target: \"state\",   address: \"/brain/n\",       args: [N] });\nfor (var i = 0; i < 4; i++) {\n    msgs.push({ target: \"podiums\", address: \"/podium/\" + (i + 1) + \"/screen\", args: [podiums[i] ? 0 : 1] });\n    msgs.push({ target: \"pulse\",   address: \"/pulse/\" + (i + 1) + \"/mode\",    args: [podiums[i] ? \"heartbeat\" : \"white\"] });\n}\nmsgs.push({ target: \"brain\",   address: \"/lx/channel/9/activePattern\", args: [Math.min(N, 3)] });\nmsgs.push({ target: \"brain\",   address: \"/brain/scene\",   args: [BRAIN_SCENES[N]] });\nmsgs.push({ target: \"brain\",   address: \"/brain/level\",   args: [N] });\nmsgs.push({ target: \"eyes\",    address: \"/eyes/stress\",   args: [EYE_STRESS[N]] });\nmsgs.push({ target: \"eyes\",    address: \"/eyes/scene\",    args: [EYE_SCENES[N]] });\nmsgs.push({ target: \"state\",   address: \"/finale\",        args: [finale ? 1 : 0] });\n\nreturn [msgs];",
     "outputs": 1,
     "noerr": 0,
     "initialize": "",
@@ -101,7 +102,7 @@
     "type": "function",
     "z": "br_tab",
     "name": "Route + Encode OSC",
-    "func": "// ======================================================================\n//  TARGETS -- THE place to edit: one ip/port per receiving application.\n// ======================================================================\nconst TARGETS = {\n    state:   { ip: \"127.0.0.1\", port: 8000 },\n    brain:   { ip: \"127.0.0.1\", port: 8001 },\n    eyes:    { ip: \"127.0.0.1\", port: 8002 },\n    crt:     { ip: \"127.0.0.1\", port: 8003 },\n    podiums: { ip: \"127.0.0.1\", port: 8004 },\n    pulse:   { ip: \"127.0.0.1\", port: 8005 },\n};\n// ======================================================================\n\nvar t = TARGETS[msg.target];\nif (!t) {\n    node.warn(\"Route+Encode OSC: unknown target '\" + msg.target + \"'\");\n    return null;\n}\n\ntry {\n    function pad4(n) { return (n + 3) & ~3; }\n    function str(s) {\n        var b = Buffer.from(String(s), \"utf8\");\n        var out = Buffer.alloc(pad4(b.length + 1));\n        b.copy(out);\n        return out;\n    }\n\n    var args = Array.isArray(msg.args) ? msg.args : [];\n    var tag = \",\";\n    var argParts = [];\n    for (var i = 0; i < args.length; i++) {\n        var a = args[i];\n        if (typeof a === \"boolean\") {\n            tag += a ? \"T\" : \"F\";                    // no payload bytes\n        } else if (typeof a === \"number\" && Number.isInteger(a)) {\n            tag += \"i\";\n            var bi = Buffer.alloc(4);\n            bi.writeInt32BE(a);\n            argParts.push(bi);\n        } else if (typeof a === \"number\") {\n            tag += \"f\";\n            var bf = Buffer.alloc(4);\n            bf.writeFloatBE(a);\n            argParts.push(bf);\n        } else {\n            tag += \"s\";\n            argParts.push(str(a));\n        }\n    }\n\n    msg.payload = Buffer.concat([str(msg.address), str(tag)].concat(argParts));\n    msg.ip = t.ip;\n    msg.port = t.port;\n    return msg;\n} catch (e) {\n    node.warn(\"Route+Encode OSC: encode failed: \" + e.message);\n    return null;\n}",
+    "func": "// ======================================================================\n//  TARGETS -- THE place to edit: one ip/port per receiving application.\n// ======================================================================\nconst TARGETS = {\n    state:   { ip: \"127.0.0.1\", port: 8000 },\n    brain:   { ip: \"127.0.0.1\", port: 8001 },\n    eyes:    { ip: \"127.0.0.1\", port: 8002 },\n    crt:     { ip: \"127.0.0.1\", port: 8003 },\n    podiums: { ip: \"127.0.0.1\", port: 8004 },\n    pulse:   { ip: \"127.0.0.1\", port: 8005 },\n    resolume:{ ip: \"127.0.0.1\", port: 7000 },\n};\n// ======================================================================\n\nvar t = TARGETS[msg.target];\nif (!t) {\n    node.warn(\"Route+Encode OSC: unknown target '\" + msg.target + \"'\");\n    return null;\n}\n\ntry {\n    function pad4(n) { return (n + 3) & ~3; }\n    function str(s) {\n        var b = Buffer.from(String(s), \"utf8\");\n        var out = Buffer.alloc(pad4(b.length + 1));\n        b.copy(out);\n        return out;\n    }\n\n    var args = Array.isArray(msg.args) ? msg.args : [];\n    var tag = \",\";\n    var argParts = [];\n    for (var i = 0; i < args.length; i++) {\n        var a = args[i];\n        if (typeof a === \"boolean\") {\n            tag += a ? \"T\" : \"F\";                    // no payload bytes\n        } else if (typeof a === \"number\" && Number.isInteger(a)) {\n            tag += \"i\";\n            var bi = Buffer.alloc(4);\n            bi.writeInt32BE(a);\n            argParts.push(bi);\n        } else if (typeof a === \"number\") {\n            tag += \"f\";\n            var bf = Buffer.alloc(4);\n            bf.writeFloatBE(a);\n            argParts.push(bf);\n        } else {\n            tag += \"s\";\n            argParts.push(str(a));\n        }\n    }\n\n    msg.payload = Buffer.concat([str(msg.address), str(tag)].concat(argParts));\n    msg.ip = t.ip;\n    msg.port = t.port;\n    return msg;\n} catch (e) {\n    node.warn(\"Route+Encode OSC: encode failed: \" + e.message);\n    return null;\n}",
     "outputs": 1,
     "noerr": 0,
     "initialize": "",
@@ -540,7 +541,7 @@
     "type": "function",
     "z": "br_tab",
     "name": "Scene summary",
-    "func": "// One human-readable line per real state change (resends are ignored).\nif (msg.topic !== \"state\") { return null; }\nvar N = msg.N, p = msg.podiums;\nvar BRAIN = [\"idle\", \"stress3\", \"stress2\", \"stress1\", \"finale\"];\nvar EYES  = [\"panic\", \"stress3\", \"stress2\", \"stress1\", \"finale\"];\nvar line = \"N=\" + N + \" [\" + p.join(\" \") + \"]\"\n         + \"  podium \" + msg.changed + (p[msg.changed - 1] ? \" ON\" : \" OFF\")\n         + \"  -> brain=\" + BRAIN[N] + \" eyes=\" + EYES[N] + \" (stress \" + (4 - N) + \")\"\n         + (N === 4 ? \"  *** FINALE ON ***\" : \"\");\nvar wasFinale = context.get(\"finale\") || false;\nif (wasFinale && N < 4) { line += \"  *** FINALE OFF ***\"; }\ncontext.set(\"finale\", N === 4);\nreturn { payload: line };\n",
+    "func": "// One human-readable line per real state change (resends are ignored).\nif (msg.topic !== \"state\") { return null; }\nvar N = msg.N, p = msg.podiums, M = Math.min(N, 4);\nvar BRAIN = [\"idle\", \"stress3\", \"stress2\", \"stress1\", \"finale\"];\nvar EYES  = [\"panic\", \"stress3\", \"stress2\", \"stress1\", \"finale\"];\nvar line = \"N=\" + N + \" [\" + p.join(\" \") + \"]\"\n         + \"  podium \" + msg.changed + (p[msg.changed - 1] ? \" ON\" : \" OFF\")\n         + \"  -> brain=\" + BRAIN[M] + \" eyes=\" + EYES[M] + \" (stress \" + (4 - M) + \")\"\n         + (N >= 4 ? \"  *** FINALE ON ***\" : \"\");\nvar wasFinale = context.get(\"finale\") || false;\nif (wasFinale && N < 4) { line += \"  *** FINALE OFF ***\"; }\ncontext.set(\"finale\", N === 4);\nreturn { payload: line };\n",
     "outputs": 1,
     "timeout": 0,
     "noerr": 0,
@@ -571,5 +572,228 @@
     "x": 870,
     "y": 280,
     "wires": []
+  },
+  {
+    "id": "br_resolume",
+    "type": "function",
+    "z": "br_tab",
+    "name": "CRT -> Resolume",
+    "func": "// board i -> Resolume layer (P1 = layer 1 ... P6 = layer 6). Reorder if needed.\nconst LAYER = [1, 2, 3, 4, 5, 6];\nconst CLIP_IDLE = 1, CLIP_TOUCH = 2;\n\nconst force = msg.topic === \"init\";\nif (msg.topic !== \"state\" && !force) return null;\n\nconst last = context.get(\"last\") || [];\nconst out = [];\n\nfor (let i = 0; i < 6; i++) {\n    const want = force ? 0 : (msg.podiums[i] ? 1 : 0);\n    if (force || last[i] !== want) {\n        last[i] = want;\n        out.push({\n            target: \"resolume\",\n            address: \"/composition/layers/\" + LAYER[i] +\n                     \"/clips/\" + (want ? CLIP_TOUCH : CLIP_IDLE) + \"/connect\",\n            args: [1]\n        });\n    }\n}\ncontext.set(\"last\", last);\nreturn out.length ? [out] : null;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 880,
+    "y": 340,
+    "wires": [
+      [
+        "br_route",
+        "br_dbg_res"
+      ]
+    ]
+  },
+  {
+    "id": "br_dbg_res",
+    "type": "debug",
+    "z": "br_tab",
+    "name": "resolume osc out",
+    "active": true,
+    "tosidebar": true,
+    "console": false,
+    "tostatus": true,
+    "complete": "address",
+    "targetType": "msg",
+    "statusVal": "address",
+    "statusType": "auto",
+    "x": 1130,
+    "y": 340,
+    "wires": []
+  },
+  {
+    "id": "br_res_init",
+    "type": "inject",
+    "z": "br_tab",
+    "name": "Init CRTs to clip 1",
+    "props": [
+      {
+        "p": "payload"
+      },
+      {
+        "p": "topic",
+        "vt": "str"
+      }
+    ],
+    "repeat": "",
+    "crontab": "",
+    "once": true,
+    "onceDelay": 2,
+    "topic": "init",
+    "payload": "",
+    "payloadType": "date",
+    "x": 150,
+    "y": 740,
+    "wires": [
+      [
+        "br_resolume"
+      ]
+    ]
+  },
+  {
+    "id": "br_sim5_on",
+    "type": "inject",
+    "z": "br_tab",
+    "name": "Sim P5 ON",
+    "props": [
+      {
+        "p": "payload"
+      },
+      {
+        "p": "topic",
+        "vt": "str"
+      },
+      {
+        "p": "podium",
+        "v": "5",
+        "vt": "num"
+      },
+      {
+        "p": "touched",
+        "v": "1",
+        "vt": "num"
+      }
+    ],
+    "repeat": "",
+    "crontab": "",
+    "once": false,
+    "onceDelay": 0.1,
+    "topic": "sim",
+    "payload": "",
+    "payloadType": "date",
+    "x": 130,
+    "y": 780,
+    "wires": [
+      [
+        "br_state"
+      ]
+    ]
+  },
+  {
+    "id": "br_sim5_off",
+    "type": "inject",
+    "z": "br_tab",
+    "name": "Sim P5 OFF",
+    "props": [
+      {
+        "p": "payload"
+      },
+      {
+        "p": "topic",
+        "vt": "str"
+      },
+      {
+        "p": "podium",
+        "v": "5",
+        "vt": "num"
+      },
+      {
+        "p": "touched",
+        "v": "0",
+        "vt": "num"
+      }
+    ],
+    "repeat": "",
+    "crontab": "",
+    "once": false,
+    "onceDelay": 0.1,
+    "topic": "sim",
+    "payload": "",
+    "payloadType": "date",
+    "x": 130,
+    "y": 820,
+    "wires": [
+      [
+        "br_state"
+      ]
+    ]
+  },
+  {
+    "id": "br_sim6_on",
+    "type": "inject",
+    "z": "br_tab",
+    "name": "Sim P6 ON",
+    "props": [
+      {
+        "p": "payload"
+      },
+      {
+        "p": "topic",
+        "vt": "str"
+      },
+      {
+        "p": "podium",
+        "v": "6",
+        "vt": "num"
+      },
+      {
+        "p": "touched",
+        "v": "1",
+        "vt": "num"
+      }
+    ],
+    "repeat": "",
+    "crontab": "",
+    "once": false,
+    "onceDelay": 0.1,
+    "topic": "sim",
+    "payload": "",
+    "payloadType": "date",
+    "x": 130,
+    "y": 860,
+    "wires": [
+      [
+        "br_state"
+      ]
+    ]
+  },
+  {
+    "id": "br_sim6_off",
+    "type": "inject",
+    "z": "br_tab",
+    "name": "Sim P6 OFF",
+    "props": [
+      {
+        "p": "payload"
+      },
+      {
+        "p": "topic",
+        "vt": "str"
+      },
+      {
+        "p": "podium",
+        "v": "6",
+        "vt": "num"
+      },
+      {
+        "p": "touched",
+        "v": "0",
+        "vt": "num"
+      }
+    ],
+    "repeat": "",
+    "crontab": "",
+    "once": false,
+    "onceDelay": 0.1,
+    "topic": "sim",
+    "payload": "",
+    "payloadType": "date",
+    "x": 130,
+    "y": 900,
+    "wires": [
+      [
+        "br_state"
+      ]
+    ]
   }
 ]
