@@ -11,6 +11,7 @@ to the show-control applications:
 |---|---|
 | [`cores3-eth-test/`](cores3-eth-test/) | PlatformIO firmware for the four M5Stack CoreS3 SE boards (one per podium). Reads the capacitive touch sensor and sends OSC over Ethernet. |
 | [`node-red/`](node-red/) | Node-RED flow that receives the four touch streams, applies the interaction logic (N = 0..4 hands), and emits OSC cues to the brain / eyes / CRT / podium / pulse-line applications. |
+| [`open-stage-control/`](open-stage-control/) | Open Stage Control 1.6.1 session (`crt-boards.json`) giving per-board and all-board faders/buttons for the OSC controls on UDP 9001, plus `make_layout.py` that generates it. |
 
 ---
 
@@ -100,10 +101,14 @@ board's UDP 9001) power-cycles the sensor to recalibrate it.
 
 ### What the firmware does
 
-- Debounces the sensor (30 ms) and sends `/crt/<NODE_ID>/touch ,i 1|0` to
-  `192.168.50.1:9000` on every change, repeated every 1 s as a keep-alive.
-- Holds a touch ON for a **release hold** (default 1.5 s) after the pad lets
-  go — a brief hand lift doesn't register as a release. Adjustable with the
+- Debounces the sensor (40 ms ON / 40 ms OFF — longer than one 35 ms CAP1203
+  sensing cycle, so each change is confirmed by a second conversion) and
+  sends `/crt/<NODE_ID>/touch ,i 1|0` to `192.168.50.1:9000` on every change,
+  repeated every 1 s as a keep-alive.
+- Optional **release hold** (default 0) keeps a touch ON for that much longer
+  after the OFF debounce, so a brief hand lift doesn't register as a release.
+  A value already saved in flash survives reflashing; send `rel 0` to clear
+  it. Adjustable with the
   on-screen **− / +** buttons (0–5 s, 250 ms steps) or `rel <ms>` over UDP
   9001, and saved in flash so it survives reboots.
 - Skips sends while the Ethernet link is down so the UI never stalls.
@@ -130,8 +135,8 @@ Same single `main.cpp`, compiled with `-DTOUCH_CAP1203` via envs
 AT42QT1011 for a **SparkFun Qwiic CAP1203** 3-pad capacitive slider
 (SEN-15344, I2C addr `0x28`) on Port A:
 
-- **Wiring — reversed vs the Port A labels:** blue wire = GPIO2 = **SCL**,
-  yellow wire = GPIO1 = **SDA** (Port A is normally SDA=G2/SCL=G1).
+- **Wiring — standard Port A:** GPIO2 = **SDA**, GPIO1 = **SCL**
+  (`PIN_CAP_SDA` / `PIN_CAP_SCL` in `main.cpp`).
   Board **VCC = external 3.3 V only** — never the red 5 V wire: the Qwiic
   board's I2C pull-ups go to VCC, so 5 V there would reach the ESP32 pins.
   GND common. Uses `M5.Ex_I2C` on `I2C_NUM_0` @ 100 kHz; the board's own
@@ -140,6 +145,10 @@ AT42QT1011 for a **SparkFun Qwiic CAP1203** 3-pad capacitive slider
   The screen shows `CAP1203: OK CS3=0/1`. **RECAL** / `recal` sends the
   chip's recalibration command instead of a power cycle. The sensing cycle
   is set to 35 ms (register `0x24 = 0x38`) to cut touch latency.
+- **Touch detection uses the CS3 delta with hysteresis**, polled every 5 ms
+  (one I2C read): ON at `delta >= thr`, OFF once `delta < thr − 25%` (e.g.
+  64 / 48). The chip's latched status bit is no longer polled. The serial
+  status line reports loop rate, worst loop gap and slow loops (> 20 ms).
 - Configured at init: multi-touch blocking **disabled**, max-duration
   auto-recal **disabled** (5-min holds are not recalibrated away).
 - **Sensitivity is adjustable live, 1–32 in 1x steps**: the on-screen
@@ -172,6 +181,105 @@ so you can tell boards apart afterwards; label the cases too.
 Flashing on USB without the PoE base shows `W5500 NOT DETECTED` — that's
 expected. Once the board is on its base and PoE, the line changes to
 `Link: ON  IP: 192.168.50.20N`.
+
+### Ethernet firmware updates and OSC control (nodes 1–6)
+
+Each board needs one initial USB flash of the new firmware, using
+`pio run -e nodeN_cap -t upload --upload-port /dev/cu.usbmodemNNNNN`.
+Use its actual node ID (1–6). The existing default 16 MB partition table
+already has two OTA app slots; no partition migration is needed. Keep the
+same node-specific build and verification key in subsequent updates.
+
+From `cores3-eth-test/`, with Python 3, OpenSSL and PlatformIO installed:
+
+```bash
+python3 network_control.py upload --node 2
+python3 network_control.py upload --node all
+python3 network_control.py upload --node 2 --host 192.168.50.202
+python3 -m unittest -v test_network_control
+```
+
+The uploader builds the matching `nodeN_cap` image, checks the connected
+node ID and CAP variant, signs a fresh board challenge plus the image size
+and SHA-256 hash, and streams the app image over TCP 9002. The board checks
+the RSA-2048/SHA-256 signature before writing the inactive slot, then
+checks the streamed image hash before activating it and rebooting. Invalid,
+truncated or timed-out transfers do not replace the running image. There
+is no automatic rollback after a successfully installed image fails at
+runtime; retain USB access for recovery. Uploads are authenticated, not
+encrypted. Touch/UI/control processing pauses during an authenticated image
+transfer (maximum 120 s total, 10 s idle timeout). Recalibrate hands-off
+if necessary after reboot.
+
+The private signing key was generated outside the repository at
+`~/.local/share/brain-burning-man/firmware-signing.pem` (owner-only access).
+Back it up securely; never commit or share it. Use `--key /path/to/key` on
+another trusted host. Only the public key is embedded in
+`src/ethernet_update.h`. A new unrelated key will not authorize updates;
+key replacement needs an update signed by the old key or a USB flash.
+No key or password is sent over the network. All-board updates run
+sequentially and stop at the first failure. They use .201–.206; for DHCP
+addresses, update nodes individually with `--host`.
+
+OSC messages are received on UDP 9001. Send individual commands to a board's
+IP, or `/crt/all/...` to the subnet broadcast address (192.168.50.255 for
+this installation). Broadcast may be blocked by the LAN; alternatively
+unicast the all-address message to each board. OSC controls are not
+authenticated: keep UDP 9001 on a trusted installation LAN.
+
+| Action | Individual address | All-board address | Argument |
+|---|---|---|---|
+| Sensitivity | `/crt/2/sensitivity` | `/crt/all/sensitivity` | OSC int32, 1–32 |
+| Extra release hold | `/crt/2/release_hold` | `/crt/all/release_hold` | OSC int32 milliseconds, 0–5000 |
+| Recalibrate | `/crt/2/recalibrate` | `/crt/all/recalibrate` | No arguments |
+
+Replace `2` with the desired node ID. Sensitivity and release hold persist
+in flash; unchanged values do not write again. Sensitivity applies only to
+CAP1203 builds. Recalibration requires hands off all targeted pads.
+Single OSC messages only (no bundles, floats or scheduled timetags); invalid
+addresses, argument types/ranges, padding and oversized packets are rejected.
+UDP delivery is unacknowledged. The existing UDP text commands still work.
+
+```bash
+python3 network_control.py osc --node 2 sensitivity 16
+python3 network_control.py osc --node all release_hold 0
+python3 network_control.py osc --node all recalibrate
+python3 network_control.py osc --node 2 --host 192.168.50.202 recalibrate
+```
+
+The current DHCP/static fallback behavior and outgoing OSC host
+192.168.50.1:9000 are unchanged. This adds control/update endpoints, not
+host discovery or support for nodes 5–6 in the separate Node-RED flow.
+
+#### Open Stage Control layout
+
+`open-stage-control/crt-boards.json` is a session for Open Stage
+Control **1.6.1** that drives the table above from a touchscreen: six
+per-board panels plus an "ALL BOARDS" panel that unicasts
+`/crt/all/...` to every board (.201–.206) and mirrors the per-board
+faders. Loading the session sends nothing; only moving a fader or
+tapping a button transmits.
+
+Regenerate it after edits to `open-stage-control/make_layout.py` with:
+
+```bash
+python3 open-stage-control/make_layout.py
+```
+
+Run it headless (no window) with:
+
+```bash
+/Applications/open-stage-control.app/Contents/MacOS/open-stage-control \
+  /Applications/open-stage-control.app/Contents/Resources/app/index.js \
+  --no-gui --port 8080 \
+  --load "$PWD/open-stage-control/crt-boards.json"
+```
+
+then open `http://127.0.0.1:8080` (or the Mac's LAN IP on another
+device). Use any free port except 8000–8005 and 9000/9001, which are
+already spoken for. The boards send no feedback, so the faders do not
+reflect their stored sensitivity/release-hold values — treat them as
+"sends on change", not a live readout.
 
 ### Quick network test without Node-RED
 

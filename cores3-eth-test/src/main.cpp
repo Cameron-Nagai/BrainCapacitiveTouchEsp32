@@ -5,9 +5,10 @@
 // (0/1) over UDP to UDP_HOST_IP:UDP_HOST_PORT, repeated every OSC_REPEAT_MS.
 // Sends are decoupled from touch polling and back off when the host is
 // unreachable, so a dead host can't stall the loop.
-// A release hold (asymmetric debounce) keeps a touch reported ON for
-// releaseHoldMs after the pad lets go; adjustable with on-screen - / +
-// buttons or the UDP "rel <ms>" command, and persisted in flash.
+// Touch changes are debounced (TOUCH_ON/OFF_DEBOUNCE_MS); an optional
+// release hold then keeps a touch reported ON for releaseHoldMs more after
+// the pad lets go (default 0); adjustable with on-screen - / + buttons or the
+// UDP "rel <ms>" command, and persisted in flash.
 // The LCD shows touch state, hold time, link/IP and the last received packet;
 // an on-screen RECAL button (or UDP text "recal" on UDP_LISTEN_PORT)
 // power-cycles the sensor so it recalibrates.
@@ -26,9 +27,11 @@
 #include <M5Unified.h>
 #include <SPI.h>
 #include <M5_Ethernet.h>
+#include <utility/w5100.h>  // W5100 raw register access, SPI_ETHERNET_SETTINGS
 #include <driver/gpio.h>  // gpio_set_drive_capability, GPIO_NUM_x, GPIO_DRIVE_CAP_x
 #include <ctype.h>        // tolower for the "recal" command compare
 #include <Preferences.h>  // release-hold persistence (namespace "touch")
+#include "osc_control.h"
 
 // ------------------------------- pin map -----------------------------------
 // Base LAN PoE v1.2 W5500 wiring on the CoreS3 M-Bus.
@@ -41,16 +44,29 @@ static constexpr int PIN_ETH_INT  = 14;  // defined for reference, unused
 
 #if defined(TOUCH_CAP1203)
 // SparkFun Qwiic CAP1203 (SEN-15344) on Port A, used as a real I2C bus.
-// Wiring is REVERSED vs the standard Port A labels (normally SDA=G2/SCL=G1):
-// blue wire = GPIO2 = SCL, yellow wire = GPIO1 = SDA. Board VCC is fed 3.3 V
-// externally (the Qwiic board's own pull-ups go to its VCC); never 5 V.
-static constexpr int      PIN_CAP_SDA      = 1;
-static constexpr int      PIN_CAP_SCL      = 2;
+// Wiring follows the standard Port A labels: SDA=GPIO2, SCL=GPIO1. Board VCC
+// is fed 3.3 V externally (the Qwiic board's own pull-ups go to its VCC);
+// never 5 V.
+static constexpr int      PIN_CAP_SDA      = 2;
+static constexpr int      PIN_CAP_SCL      = 1;
 static constexpr uint8_t  CAP1203_ADDR     = 0x28;
 static constexpr uint32_t CAP_I2C_FREQ     = 100000;
 static constexpr uint8_t  CAP_PAD_MASK     = 0x04;   // only CS3 is wired/used
-static constexpr unsigned long CAP_POLL_MS  = 20;    // pad status poll
+static constexpr unsigned long CAP_POLL_MS  = 5;     // CS3 delta poll
+// Software hysteresis on the CS3 delta: ON at delta >= capThr, OFF only once
+// delta falls below capThr minus CAP_HYST_PCT percent (see capThrOff).
+static constexpr int      CAP_HYST_PCT     = 25;
+// While ON, a delta of exactly 0 with the CS3 NOISE_FLAG bit set is a sample
+// the chip's analog noise filter discarded, not a release: keep the state.
+// The flag shows up 5-20 ms after the zero, so a zero is always held for
+// CAP_NOISE_GRACE_MS first, then for as long as the flag was seen within
+// CAP_NOISE_FLAG_MS (longer than one 35 ms sensing cycle). Capped at
+// CAP_NOISE_HOLD_MAX_MS so a stuck flag can never hold a touch ON forever.
+static constexpr unsigned long CAP_NOISE_GRACE_MS    = 40;
+static constexpr unsigned long CAP_NOISE_FLAG_MS     = 50;
+static constexpr unsigned long CAP_NOISE_HOLD_MAX_MS = 500;
 static constexpr unsigned long CAP_RETRY_MS = 2000;  // re-init interval when lost
+static constexpr unsigned long CAP_CFG_CHECK_MS = 1000; // chip-reset detector
 // CAP1203 sensitivity, user-facing n in 1..32 (1x steps). Higher = more
 // sensitive. 32 is the default (= the old fixed hw 32x / threshold 64);
 // see capSensMap for how the steps are emulated.
@@ -60,7 +76,7 @@ static constexpr int      CAP_SENS_DEFAULT_X = 32;
 static constexpr uint8_t CAP_REG_MAIN_CONTROL  = 0x00;  // bit0 = INT
 static constexpr uint8_t CAP_REG_GEN_STATUS    = 0x02;  // debug trace only
 static constexpr uint8_t CAP_REG_INPUT_STATUS  = 0x03;  // bits0..2 = CS1..CS3
-static constexpr uint8_t CAP_REG_NOISE_FLAG    = 0x0A;  // debug trace only
+static constexpr uint8_t CAP_REG_NOISE_FLAG    = 0x0A;  // noise-hold + debug trace
 static constexpr uint8_t CAP_REG_DELTA1        = 0x10;  // 0x10..0x12 = CS1..CS3
 static constexpr uint8_t CAP_REG_SENSITIVITY   = 0x1F;
 static constexpr uint8_t CAP_REG_CONFIG        = 0x20;  // bit3 = MAX_DUR_EN
@@ -93,7 +109,7 @@ static constexpr bool POWER_FROM_POE = true;
 #ifndef NODE_ID
 #define NODE_ID 1  // override per board: build_flags -DNODE_ID=n in platformio.ini
 #endif
-static_assert(NODE_ID >= 1 && NODE_ID <= 4, "NODE_ID must be 1..4");
+static_assert(NODE_ID >= 1 && NODE_ID <= 6, "NODE_ID must be 1..6");
 
 // ------------------------------ network config ------------------------------
 // Locally-administered MAC (02:... = LAA bit set). Ethernet.begin() takes a
@@ -116,7 +132,10 @@ static constexpr unsigned long DHCP_TIMEOUT_MS          = 10000;
 static constexpr unsigned long DHCP_RESPONSE_TIMEOUT_MS = 4000;
 
 // ------------------------------- timing -------------------------------------
-static constexpr unsigned long TOUCH_DEBOUNCE_MS = 30;    // stable-raw window
+// Stable-raw windows. 40 ms spans more than one 35 ms CAP1203 sensing cycle,
+// so a change must be confirmed by a second conversion before it is accepted.
+static constexpr unsigned long TOUCH_ON_DEBOUNCE_MS  = 40;
+static constexpr unsigned long TOUCH_OFF_DEBOUNCE_MS = 40;
 #if !defined(TOUCH_CAP1203)
 static constexpr unsigned long TOUCH_POWERUP_MS  = 500;   // sensor cal time after VDD on
 static constexpr unsigned long TOUCH_RECAL_OFF_MS = 200;  // VDD low pulse for recal
@@ -125,14 +144,16 @@ static constexpr unsigned long OSC_REPEAT_MS     = 1000;  // OSC state repeat
 static constexpr unsigned long OSC_REPEAT_FAIL_MS = 5000; // repeat while TX fails
 static constexpr uint16_t ETH_RETRANS_TIMEOUT_MS = 50;    // W5500 RTR (ms)
 static constexpr uint8_t  ETH_RETRANS_COUNT      = 2;     // W5500 RCR (retries)
+static_assert(ETH_RETRANS_TIMEOUT_MS <= 6553, "RTR is 16-bit in 100 us units");
 static constexpr unsigned long UI_REFRESH_MS     = 100;   // screen refresh >=10 Hz
 static constexpr unsigned long STATUS_INTERVAL_MS = 2000; // serial status line
 static constexpr unsigned long ERROR_PRINT_MS     = 2000; // W5500-missing serial msg
 static constexpr unsigned long LINK_CACHE_MS      = 500;  // linkStatus poll limit
+static constexpr unsigned long LOOP_SLOW_US       = 20000; // count loops slower than this
 
-// Release hold: how long a touch stays ON after the pad lets go. Runtime-
+// Release hold: extra time a touch stays ON after the OFF debounce. Runtime-
 // adjustable (screen - / + buttons, UDP "rel <ms>"), persisted in flash.
-static constexpr unsigned long RELEASE_HOLD_DEFAULT_MS = 1500;
+static constexpr unsigned long RELEASE_HOLD_DEFAULT_MS = 0;
 static constexpr unsigned long RELEASE_HOLD_MAX_MS     = 5000;
 static constexpr unsigned long RELEASE_HOLD_STEP_MS    = 250;
 
@@ -185,6 +206,11 @@ static bool        lastOscOk      = true;  // last endPacket() result
 static unsigned long lastStatusMs = 0;
 static unsigned long lastErrMs    = 0;
 static unsigned long lastUiMs     = 0;
+// Loop timing (reset with each serial status line).
+static unsigned long lastLoopUs   = 0;
+static unsigned long loopMaxUs    = 0;
+static uint32_t      loopCount    = 0;
+static uint32_t      loopSlowCount = 0;
 
 // touch state
 static bool          touched          = false;  // debounced level
@@ -196,25 +222,36 @@ static unsigned long releaseHoldMs    = RELEASE_HOLD_DEFAULT_MS;
 static Preferences   prefs;
 
 #if defined(TOUCH_CAP1203)
-// CAP1203 state: capOk gates pad reads; capPads caches bits0..2 = CS1..CS3.
+// CAP1203 state: capOk gates delta reads; capRaw is the hysteresis output
+// (pre-debounce) computed from the CS3 delta.
 static bool          capOk          = false;
-static uint8_t       capPads        = 0;
+static bool          capRaw         = false;
 static unsigned long lastCapPollMs  = 0;
 static unsigned long lastCapRetryMs = 0;
-// Debug trace ('d' over serial toggles capDebug): thresholds cached at init,
-// lastDbgPads lets a pad change force a print; heartbeat every 1000 ms.
+// Chip-reset detector: config read back every CAP_CFG_CHECK_MS; capResets
+// counts detected resets since boot (shown in the serial status line).
+static unsigned long lastCapCfgCheckMs = 0;
+static uint32_t      capResets         = 0;
+// Debug trace ('d' over serial toggles capDebug): lastDbgRaw lets a raw
+// change force a print; heartbeat every 1000 ms.
 static bool          capDebug       = false;
-static uint8_t       lastDbgPads    = 0xFF;
+static int           lastDbgRaw     = -1;
 static unsigned long lastCapDbgMs   = 0;
 // Live sensitivity: user-facing n in 1..32, persisted as "sensx"; capHwX is
 // the hardware multiplier it maps to and capThr the CS3 threshold written.
 static int           capSensX       = CAP_SENS_DEFAULT_X;
 static int           capHwX         = CAP_SENS_DEFAULT_X;
 static uint8_t       capThr         = 64;
-// CS3 delta read once per UI refresh for the SIGNAL/THR readout (CAPDBG
-// keeps its own reads).
+// Last CS3 delta, read on every poll tick (drives capRaw, SIGNAL/THR, CAPDBG).
 static int8_t        capDelta3      = 0;
 static bool          capDeltaOk     = false;
+// Noise-discarded samples ignored while ON (see capSample): run start time
+// and a count reset with each serial status line.
+static unsigned long capNoiseSinceMs = 0;
+static unsigned long capNoiseFlagMs  = 0;
+static bool          capNoiseFlagSeen = false;
+static bool          capNoiseRun     = false;
+static uint32_t      capNoiseCount   = 0;
 #endif
 
 // link status cache (Ethernet.linkStatus() is an SPI transaction; poll rarely)
@@ -254,6 +291,25 @@ static const char *linkStatusName(EthernetLinkStatus s)
         case LinkOFF: return "OFF";
         default:      return "UNKNOWN";
     }
+}
+
+// The library's setRetransmissionTimeout/Count() use W5100 addresses (RTR
+// 0x0017, RCR 0x0019), which on a W5500 land on SIR/SIMR and RTR's high byte,
+// leaving the ARP timeout near 0.6 s. Write the W5500 common registers
+// directly: RTR 0x0019-0x001A (100 us units, big-endian), RCR 0x001B, and
+// clear SIMR 0x0018 in case the library calls already corrupted it.
+// ARP/send timeout = RTR x (RCR + 1).
+static void setW5500Retransmission(uint16_t ms, uint8_t count)
+{
+    uint16_t rtr = ms * 10;
+    uint8_t buf[4] = {0x00, (uint8_t)(rtr >> 8), (uint8_t)rtr, count};
+    SPI.beginTransaction(SPI_ETHERNET_SETTINGS);
+    W5100.write(0x0018, buf, sizeof(buf));
+    W5100.read(0x0018, buf, sizeof(buf));
+    SPI.endTransaction();
+    Serial.printf("W5500 RTR=%u (x100us) RCR=%u -> send timeout ~%u ms\n",
+                  (unsigned)((buf[1] << 8) | buf[2]), buf[3],
+                  (unsigned)(((buf[1] << 8) | buf[2]) * (buf[3] + 1) / 10));
 }
 
 static const char *hardwareStatusName()
@@ -508,8 +564,7 @@ static void uiRefresh(unsigned long now)
     // CAP1203 sensor status on the UI_COMP_Y row, right half (x=160).
     char cap[40];
     if (capOk) {
-        snprintf(cap, sizeof(cap), "CAP1203: OK CS3=%d",
-                 (capPads & CAP_PAD_MASK) ? 1 : 0);
+        snprintf(cap, sizeof(cap), "CAP1203: OK CS3=%d", capRaw ? 1 : 0);
     } else {
         snprintf(cap, sizeof(cap), "CAP1203: NOT FOUND");
     }
@@ -527,15 +582,7 @@ static void uiRefresh(unsigned long now)
                   2, TFT_WHITE, sens);
     }
 
-    // Live signal readout: the CS3 delta is read once per UI tick (not per
-    // poll tick).
-    if (capOk) {
-        uint8_t d = 0;
-        capDeltaOk = capRead(CAP_REG_DELTA1 + 2, &d);
-        if (capDeltaOk) capDelta3 = (int8_t)d;
-    } else {
-        capDeltaOk = false;
-    }
+    // Live signal readout from the delta cached by the last poll tick.
     char sig[32];
     if (!capOk) {
         snprintf(sig, sizeof(sig), "--/--");
@@ -587,10 +634,58 @@ static bool capClearInt()
            capWrite(CAP_REG_MAIN_CONTROL, (uint8_t)(m & ~0x01));
 }
 
-// Read the pad status then clear INT so the next touch can re-latch it.
-static bool capReadPads(uint8_t *pads)
+// OFF threshold for the hysteresis: capThr minus CAP_HYST_PCT (>= 1 count).
+static int capThrOff()
 {
-    return capRead(CAP_REG_INPUT_STATUS, pads) && capClearInt();
+    int off = capThr - (capThr * CAP_HYST_PCT + 50) / 100;
+    if (off >= capThr) off = capThr - 1;
+    return off < 1 ? 1 : off;
+}
+
+// Read the CS3 delta (a single I2C transaction) and run the hysteresis. The
+// chip's own latched status bit is not used: it needs a status read plus an
+// INT-clear read/write each poll and has no OFF hysteresis.
+// While ON, a delta of exactly 0 costs one NOISE_FLAG read and the sample is
+// ignored (state held) during the grace window or while the CS3 flag is
+// fresh, for at most CAP_NOISE_HOLD_MAX_MS in a row. A real release ramps
+// down through the OFF threshold with nonzero deltas and is unaffected.
+static bool capSample()
+{
+    uint8_t d = 0;
+    capDeltaOk = capRead(CAP_REG_DELTA1 + 2, &d);
+    if (!capDeltaOk) return false;
+    capDelta3 = (int8_t)d;
+    if (capRaw && capDelta3 == 0) {
+        unsigned long now = millis();
+        uint8_t nz = 0;
+        if (!capNoiseRun) {
+            capNoiseRun = true;
+            capNoiseSinceMs = now;
+            capNoiseFlagSeen = false;
+        }
+        if (capRead(CAP_REG_NOISE_FLAG, &nz) && (nz & CAP_PAD_MASK)) {
+            capNoiseFlagSeen = true;
+            capNoiseFlagMs = now;
+        }
+        unsigned long age = now - capNoiseSinceMs;
+        if (age < CAP_NOISE_HOLD_MAX_MS &&
+            (age < CAP_NOISE_GRACE_MS ||
+             (capNoiseFlagSeen && now - capNoiseFlagMs < CAP_NOISE_FLAG_MS))) {
+            capNoiseCount++;
+            return true;
+        }
+    }
+    capNoiseRun = false;
+    capRaw = capDelta3 >= (capRaw ? capThrOff() : (int)capThr);
+    return true;
+}
+
+// Re-seed the hysteresis from a fresh sample (after init / recalibration).
+static void capReseed()
+{
+    capRaw = false;
+    capNoiseRun = false;
+    if (capOk) capSample();
 }
 
 // Map a multiplier (1,2,4,...,128) to the SENSITIVITY register value:
@@ -749,76 +844,99 @@ static bool capInit()
 
 static void capDebugTrace(unsigned long now);  // defined below
 
-// Rate-limited chip service, called from pollTouch: poll pads every
-// CAP_POLL_MS; when the chip is gone retry capInit() every CAP_RETRY_MS.
+// Rate-limited chip service, called from pollTouch: sample the CS3 delta
+// every CAP_POLL_MS; when the chip is gone retry capInit() every CAP_RETRY_MS.
 static void capService(unsigned long now)
 {
     if (!capOk) {
-        capPads = 0;
+        capRaw = false;
+        capDeltaOk = false;
         if (now - lastCapRetryMs >= CAP_RETRY_MS) {
             lastCapRetryMs = now;
             capOk = capInit();  // logs once per retry, not per loop
-            if (capOk) {
-                uint8_t p = 0;
-                if (capReadPads(&p)) capPads = p;
-            }
+            capReseed();
         }
         return;
     }
+    // Chip-reset detector: INPUT_ENABLE (reset default 0x07, ours 0x04) and
+    // AVG_SAMP (default 0x39, ours 0x38) revert if the CAP1203 power-cycles,
+    // e.g. its supply dipping on touch. SENSITIVITY alone can't tell: at 32x
+    // ours equals the default 0x2F. On mismatch log it and re-init.
+    if (now - lastCapCfgCheckMs >= CAP_CFG_CHECK_MS) {
+        lastCapCfgCheckMs = now;
+        uint8_t en = 0, avg = 0, sens = 0;
+        if (capRead(CAP_REG_INPUT_ENABLE, &en) &&
+            capRead(CAP_REG_AVG_SAMP, &avg) &&
+            capRead(CAP_REG_SENSITIVITY, &sens) &&
+            (en != CAP_PAD_MASK || avg != 0x38 ||
+             sens != capSensReg(capHwX))) {
+            capResets++;
+            Serial.printf("CAP1203 RESET DETECTED #%lu t=%lu: 0x21=0x%02X "
+                          "0x24=0x%02X 0x1F=0x%02X (expected 0x%02X 0x38 "
+                          "0x%02X) touched=%d d3=%d - re-init\n",
+                          (unsigned long)capResets, now, en, avg, sens,
+                          CAP_PAD_MASK, capSensReg(capHwX), touched ? 1 : 0,
+                          capDelta3);
+            capOk = capInit();
+            capReseed();
+            return;
+        }
+    }
     if (now - lastCapPollMs >= CAP_POLL_MS) {
         lastCapPollMs = now;
-        uint8_t p = 0;
-        if (capReadPads(&p)) {
-            capPads = p;
+        if (capSample()) {
             if (capDebug) capDebugTrace(now);
         } else {
-            capOk   = false;
-            capPads = 0;
+            capOk  = false;
+            capRaw = false;
             Serial.println("CAP1203 lost - retrying init periodically");
         }
     }
 }
 
 // Debug trace for diagnosing touch latency: on every poll tick (capDebug
-// on), read the CS3 delta/GENERAL_STATUS/NOISE_FLAG and print only when
-// something is interesting — |d3|>=3, nonzero status/noise, a CS3 change, or
-// the 1 s heartbeat. Failed debug reads just skip the line (capOk untouched).
+// on), use the just-read CS3 delta plus GENERAL_STATUS/NOISE_FLAG and print
+// only when something is interesting — |d3|>=3, nonzero noise, a raw change,
+// or the 1 s heartbeat. Failed debug reads just skip the line (capOk
+// untouched). GENERAL_STATUS INT stays latched now that the status register
+// isn't polled, so only its other bits trigger a print.
 static void capDebugTrace(unsigned long now)
 {
-    uint8_t d = 0, gs = 0, nz = 0;
-    if (!capRead(CAP_REG_DELTA1 + 2, &d) ||
-        !capRead(CAP_REG_GEN_STATUS, &gs) ||
+    uint8_t gs = 0, nz = 0;
+    if (!capRead(CAP_REG_GEN_STATUS, &gs) ||
         !capRead(CAP_REG_NOISE_FLAG, &nz)) {
         return;
     }
-    int d3 = (int8_t)d;
-    bool cs3Changed = ((capPads & CAP_PAD_MASK) != lastDbgPads);
+    int d3 = capDelta3;
+    bool rawChanged = ((capRaw ? 1 : 0) != lastDbgRaw);
     bool heartbeat  = (now - lastCapDbgMs >= 1000);
-    if (d3 >= 3 || d3 <= -3 || gs != 0 || nz != 0 || cs3Changed || heartbeat) {
+    if (d3 >= 3 || d3 <= -3 || (gs & ~0x01) != 0 || nz != 0 || rawChanged ||
+        heartbeat) {
         lastCapDbgMs = now;
-        lastDbgPads  = capPads & CAP_PAD_MASK;
-        Serial.printf("CAPDBG t=%lu d3=%d cs3=%d gs=0x%02X nz=0x%02X thr=%u "
-                      "hw=%dx\n", now, d3,
-                      (capPads & CAP_PAD_MASK) ? 1 : 0,
-                      gs, nz, capThr, capHwX);
+        lastDbgRaw   = capRaw ? 1 : 0;
+        Serial.printf("CAPDBG t=%lu d3=%d raw=%d gs=0x%02X nz=0x%02X "
+                      "thr=%u/%d hw=%dx\n", now, d3, lastDbgRaw,
+                      gs, nz, capThr, capThrOff(), capHwX);
     }
 }
 #endif  // TOUCH_CAP1203
 
 // Raw touch level from whichever sensor this build uses. CAP1203 returns the
-// last polled CS3 bit (only CS3 is wired); AT42QT1011 reads GPIO1.
+// hysteresis output of the last polled CS3 delta; AT42QT1011 reads GPIO1
+// (the chip applies its own hysteresis).
 static bool readTouchRaw()
 {
 #if defined(TOUCH_CAP1203)
-    return capOk && (capPads & CAP_PAD_MASK) != 0;
+    return capOk && capRaw;
 #else
     return digitalRead(PIN_TOUCH_OUT) == HIGH;
 #endif
 }
 
 // Read the sensor and run the debounce. A raw HIGH is accepted after
-// TOUCH_DEBOUNCE_MS; a raw LOW must hold for releaseHoldMs, so a touch keeps
-// reporting ON (screen + OSC unchanged) while the release hold is pending.
+// TOUCH_ON_DEBOUNCE_MS; a raw LOW must hold for TOUCH_OFF_DEBOUNCE_MS plus
+// releaseHoldMs, so a touch keeps reporting ON (screen + OSC unchanged)
+// while the release hold is pending. Any raw change restarts the window.
 static void pollTouch(unsigned long now)
 {
 #if defined(TOUCH_CAP1203)
@@ -829,23 +947,23 @@ static void pollTouch(unsigned long now)
         lastRawLevel = raw;
         rawSinceMs   = now;
     }
-    unsigned long need = raw ? TOUCH_DEBOUNCE_MS : releaseHoldMs;
+    unsigned long need = raw ? TOUCH_ON_DEBOUNCE_MS
+                             : TOUCH_OFF_DEBOUNCE_MS + releaseHoldMs;
     if (raw != touched && (now - rawSinceMs) >= need) {
         touched      = raw;
         float heldSec = (now - lastChangeMs) / 1000.0f;
         lastChangeMs = now;
         if (touched) {
 #if defined(TOUCH_CAP1203)
-            Serial.printf("TOUCH ON (CS3=%d)\n",
-                          (capPads & CAP_PAD_MASK) ? 1 : 0);
+            Serial.printf("TOUCH ON (d3=%d thr=%u)\n", capDelta3, capThr);
 #else
             Serial.println("TOUCH ON");
 #endif
         } else {
             lastHoldSec = heldSec;
 #if defined(TOUCH_CAP1203)
-            Serial.printf("TOUCH OFF (held %.2f s, CS3=%d)\n", lastHoldSec,
-                          (capPads & CAP_PAD_MASK) ? 1 : 0);
+            Serial.printf("TOUCH OFF (held %.2f s, d3=%d off<%d)\n",
+                          lastHoldSec, capDelta3, capThrOff());
 #else
             Serial.printf("TOUCH OFF (held %.2f s)\n", lastHoldSec);
 #endif
@@ -894,6 +1012,7 @@ static void recalibrate(const char *source)
 #if defined(TOUCH_CAP1203)
     if (!capOk) capInit();      // try to recover a missing chip first
     if (capOk) capCalibrate();  // chip recalibration command
+    capReseed();
 #else
     // The only place GPIO2 is ever driven LOW.
     digitalWrite(PIN_TOUCH_PWR, LOW);
@@ -904,12 +1023,6 @@ static void recalibrate(const char *source)
 
     // Re-seed both raw and debounced state from the post-recal level.
     unsigned long now = millis();
-#if defined(TOUCH_CAP1203)
-    if (capOk) {
-        uint8_t p = 0;
-        if (capReadPads(&p)) capPads = p;
-    }
-#endif
     bool raw = readTouchRaw();
     lastRawLevel = raw;
     rawSinceMs   = now;
@@ -1020,6 +1133,8 @@ static bool parseSensCommand(const char *text, int *outX)
 
 // -------------------------------- setup -------------------------------------
 
+#include "ethernet_update.h"
+
 void setup()
 {
     auto cfg = M5.config();
@@ -1055,11 +1170,11 @@ void setup()
     M5.Ex_I2C.release();
 #if defined(TOUCH_CAP1203)
     // CAP1203 build: now actually start the I2C driver on Port A.
-    // begin(port, sda, scl) — note the reversed wiring: SDA=GPIO1, SCL=GPIO2.
+    // begin(port, sda, scl) with PIN_CAP_SDA / PIN_CAP_SCL.
     // The internal bus uses I2C_NUM_1, so I2C_NUM_0 is free.
     bool exI2cOk = M5.Ex_I2C.begin(I2C_NUM_0, PIN_CAP_SDA, PIN_CAP_SCL);
-    Serial.printf("Ex_I2C begin port=0 SDA=1 SCL=2 -> %s\n",
-                  exI2cOk ? "ok" : "fail");
+    Serial.printf("Ex_I2C begin port=0 SDA=%d SCL=%d -> %s\n",
+                  PIN_CAP_SDA, PIN_CAP_SCL, exI2cOk ? "ok" : "fail");
 #endif
 
     uiDrawStatic();
@@ -1100,11 +1215,17 @@ void setup()
         // A send to a host that doesn't answer ARP blocks endPacket() until the
         // W5500 gives up: default 200 ms x 8 retries ~ 1.8 s. Cap it at ~150 ms.
         // Set after the last begin() so no chip init can reset the registers.
-        Ethernet.setRetransmissionTimeout(ETH_RETRANS_TIMEOUT_MS);
-        Ethernet.setRetransmissionCount(ETH_RETRANS_COUNT);
+        if (Ethernet.hardwareStatus() == EthernetW5500) {
+            setW5500Retransmission(ETH_RETRANS_TIMEOUT_MS, ETH_RETRANS_COUNT);
+        } else {
+            Ethernet.setRetransmissionTimeout(ETH_RETRANS_TIMEOUT_MS);
+            Ethernet.setRetransmissionCount(ETH_RETRANS_COUNT);
+        }
         if (udp.begin(UDP_LISTEN_PORT) != 1) {
             Serial.println("WARNING: udp.begin() failed - no free socket");
         }
+        updateServer.begin();
+        Serial.println("Signed Ethernet updates listening TCP :9002");
         Serial.printf("Mode: %s, IP: %s, listening UDP :%u\n",
                       dhcpActive ? "DHCP" : "STATIC",
                       Ethernet.localIP().toString().c_str(), UDP_LISTEN_PORT);
@@ -1147,13 +1268,10 @@ void setup()
     // CAP1203: capInit() includes the power-up calibration. If the chip is
     // missing, capOk stays false and the loop retries every CAP_RETRY_MS.
     capOk = capInit();
-    if (capOk) {
-        uint8_t p = 0;
-        if (capReadPads(&p)) capPads = p;
-    }
+    capReseed();
     level = readTouchRaw();
-    Serial.printf("CAP1203 pads at boot: CS3=%d\n",
-                  (capPads & CAP_PAD_MASK) ? 1 : 0);
+    Serial.printf("CAP1203 at boot: CS3=%d d3=%d thr=%u off<%d\n",
+                  level ? 1 : 0, capDelta3, capThr, capThrOff());
     Serial.println("Send 'd' over serial to toggle CAP debug trace");
 #else
     // AT42QT1011: latch HIGH into the output register BEFORE enabling the
@@ -1194,6 +1312,16 @@ void setup()
 
 void loop()
 {
+    unsigned long loopUs = micros();
+    if (lastLoopUs != 0) {
+        unsigned long gap = loopUs - lastLoopUs;
+        if (gap > loopMaxUs) loopMaxUs = gap;
+        if (gap > LOOP_SLOW_US) loopSlowCount++;
+    }
+    lastLoopUs = loopUs;
+    loopCount++;
+
+    if (ethHardwareOk && serviceUpdate()) return;
     M5.update();
     unsigned long now = millis();
 
@@ -1269,9 +1397,27 @@ void loop()
         if (packetSize > 0) {
             IPAddress fromIp   = udp.remoteIP();
             uint16_t  fromPort = udp.remotePort();
-            int n = udp.read(lastRxText, sizeof(lastRxText) - 1);
-            if (n < 0) n = 0;
-            lastRxText[n] = '\0';
+            uint8_t packet[256];
+            int n = udp.read(packet, sizeof(packet));
+            while (udp.available()) udp.read();
+            if (n != packetSize || n <= 0) return;
+            if (packet[0] == '/' || packet[0] == '#') {
+                OscControl command;
+                if (!parseOscControl(packet, n, NODE_ID, command)) {
+                    Serial.println("OSC control rejected (address/type/range/format)");
+                    return;
+                }
+                snprintf(lastRxText, sizeof(lastRxText), "%s", (const char *)packet);
+                if (command.action == OscControl::Recalibrate) recalibrate("osc");
+                else if (command.action == OscControl::ReleaseHold) setReleaseHold(command.value);
+#if defined(TOUCH_CAP1203)
+                else if (command.action == OscControl::Sensitivity) setCapSensitivity(command.value);
+#endif
+                return;
+            }
+            size_t textLength = min((size_t)n, sizeof(lastRxText) - 1);
+            memcpy(lastRxText, packet, textLength);
+            lastRxText[textLength] = '\0';
             Serial.printf("RX from %s:%u: %s\n", fromIp.toString().c_str(),
                           fromPort, lastRxText);
             if (isRecalCommand(lastRxText)) {
@@ -1318,10 +1464,12 @@ void loop()
         lastStatusMs = now;
 #if defined(TOUCH_CAP1203)
         // Sensor suffix appended to both status lines (CAP build only).
-        char sensor[40];
+        char sensor[72];
         if (capOk) {
-            snprintf(sensor, sizeof(sensor), " Sensor=OK cs3=%d Sens=%dx",
-                     (capPads & CAP_PAD_MASK) ? 1 : 0, capSensX);
+            snprintf(sensor, sizeof(sensor),
+                     " Sensor=OK cs3=%d Sens=%dx noise=%lu resets=%lu",
+                     capRaw ? 1 : 0, capSensX, (unsigned long)capNoiseCount,
+                     (unsigned long)capResets);
         } else {
             snprintf(sensor, sizeof(sensor), " Sensor=MISSING Sens=%dx",
                      capSensX);
@@ -1329,21 +1477,32 @@ void loop()
 #else
         static const char *sensor = "";
 #endif
+        // Loop timing since the previous status line: loops/s, worst gap,
+        // and how many iterations exceeded LOOP_SLOW_US.
+        char loopStat[48];
+        snprintf(loopStat, sizeof(loopStat), " Loop=%lu/s max=%.1fms slow=%lu",
+                 (unsigned long)(loopCount * 1000UL / STATUS_INTERVAL_MS),
+                 loopMaxUs / 1000.0f, (unsigned long)loopSlowCount);
+        loopCount = loopSlowCount = 0;
+#if defined(TOUCH_CAP1203)
+        capNoiseCount = 0;
+#endif
+        loopMaxUs = 0;
         if (ethHardwareOk) {
             char macStr[18];
             formatMac(macStr, sizeof(macStr));
             bool linkOff = (cachedLinkStatus(now) == LinkOFF);
-            Serial.printf("MAC=%s IP=%s Link=%s%s Mode=%s Touch=%s TX=%lu OSC=%s%s\n",
+            Serial.printf("MAC=%s IP=%s Link=%s%s Mode=%s Touch=%s TX=%lu OSC=%s%s%s\n",
                           macStr, Ethernet.localIP().toString().c_str(),
                           linkStatusName(linkCache),
                           linkOff ? " (LINK OFF)" : "",
                           dhcpActive ? "DHCP" : "STATIC",
                           touched ? "ON" : "OFF", (unsigned long)txCount,
-                          lastOscOk ? "ok" : "FAIL", sensor);
+                          lastOscOk ? "ok" : "FAIL", sensor, loopStat);
         } else {
-            Serial.printf("MAC=n/a IP=n/a Link=NO_W5500 Touch=%s TX=%lu%s\n",
+            Serial.printf("MAC=n/a IP=n/a Link=NO_W5500 Touch=%s TX=%lu%s%s\n",
                           touched ? "ON" : "OFF", (unsigned long)txCount,
-                          sensor);
+                          sensor, loopStat);
         }
     }
 }

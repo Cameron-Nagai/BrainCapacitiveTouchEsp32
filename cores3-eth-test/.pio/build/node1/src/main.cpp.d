@@ -300,4 +300,29 @@
  /Users/Cameron/.platformio/packages/framework-arduinoespressif32/cores/esp32/Client.h \
  /Users/Cameron/.platformio/packages/framework-arduinoespressif32/cores/esp32/Server.h \
  /Users/Cameron/.platformio/packages/framework-arduinoespressif32/cores/esp32/Udp.h \
- /Users/Cameron/.platformio/packages/framework-arduinoespressif32/libraries/Preferences/src/Preferences.h
+ .pio/libdeps/node1/M5-Ethernet/src/utility/w5100.h \
+ /Users/Cameron/.platformio/packages/framework-arduinoespressif32/libraries/Preferences/src/Preferences.h \
+ src/osc_control.h src/ethernet_update.h \
+ /Users/Cameron/.platformio/packages/framework-arduinoespressif32/libraries/Update/src/Update.h \
+ /Users/Cameron/.platformio/packages/framework-arduinoespressif32/cores/esp32/MD5Builder.h \
+ /Users/Cameron/.platformio/packages/framework-arduinoespressif32/tools/sdk/esp32s3/include/esp_rom/include/esp_rom_md5.h \
+ /Users/Cameron/.platformio/packages/framework-arduinoespressif32/tools/sdk/esp32s3/include/app_update/include/esp_ota_ops.h \
+ /Users/Cameron/.platformio/packages/framework-arduinoespressif32/tools/sdk/esp32s3/include/bootloader_support/include/esp_image_format.h \
+ /Users/Cameron/.platformio/packages/framework-arduinoespressif32/tools/sdk/esp32s3/include/bootloader_support/include/esp_flash_partitions.h \
+ /Users/Cameron/.platformio/packages/framework-arduinoespressif32/tools/sdk/esp32s3/include/bootloader_support/include/esp_app_format.h \
+ /Users/Cameron/.platformio/packages/framework-arduinoespressif32/tools/sdk/esp32s3/include/mbedtls/mbedtls/include/mbedtls/pk.h \
+ /Users/Cameron/.platformio/packages/framework-arduinoespressif32/tools/sdk/esp32s3/include/mbedtls/port/include/mbedtls/esp_config.h \
+ /Users/Cameron/.platformio/packages/framework-arduinoespressif32/tools/sdk/esp32s3/include/mbedtls/mbedtls/include/mbedtls/config.h \
+ /Users/Cameron/.platformio/packages/framework-arduinoespressif32/tools/sdk/esp32s3/include/mbedtls/mbedtls/include/mbedtls/check_config.h \
+ /Users/Cameron/.platformio/packages/framework-arduinoespressif32/tools/sdk/esp32s3/include/mbedtls/port/include/esp_mem.h \
+ /Users/Cameron/.platformio/packages/framework-arduinoespressif32/tools/sdk/esp32s3/include/mbedtls/mbedtls/include/mbedtls/md.h \
+ /Users/Cameron/.platformio/packages/framework-arduinoespressif32/tools/sdk/esp32s3/include/mbedtls/mbedtls/include/mbedtls/platform_util.h \
+ /Users/Cameron/.platformio/packages/framework-arduinoespressif32/tools/sdk/esp32s3/include/mbedtls/mbedtls/include/mbedtls/rsa.h \
+ /Users/Cameron/.platformio/packages/framework-arduinoespressif32/tools/sdk/esp32s3/include/mbedtls/port/include/mbedtls/bignum.h \
+ /Users/Cameron/.platformio/packages/framework-arduinoespressif32/tools/sdk/esp32s3/include/mbedtls/mbedtls/include/mbedtls/bignum.h \
+ /Users/Cameron/.platformio/packages/framework-arduinoespressif32/tools/sdk/esp32s3/include/mbedtls/mbedtls/include/mbedtls/ecp.h \
+ /Users/Cameron/.platformio/packages/framework-arduinoespressif32/tools/sdk/esp32s3/include/mbedtls/mbedtls/include/mbedtls/ecdsa.h \
+ /Users/Cameron/.platformio/packages/framework-arduinoespressif32/tools/sdk/esp32s3/include/mbedtls/mbedtls/include/mbedtls/sha256.h \
+ /Users/Cameron/.platformio/packages/framework-arduinoespressif32/tools/sdk/esp32s3/include/mbedtls/port/include/sha256_alt.h \
+ /Users/Cameron/.platformio/packages/framework-arduinoespressif32/tools/sdk/esp32s3/include/hal/include/hal/sha_types.h \
+ /Users/Cameron/.platformio/packages/framework-arduinoespressif32/tools/sdk/esp32s3/include/esp_rom/include/esp32s3/rom/sha.h
