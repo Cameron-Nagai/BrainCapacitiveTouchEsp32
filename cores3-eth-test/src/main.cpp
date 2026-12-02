@@ -67,6 +67,14 @@ static constexpr unsigned long CAP_NOISE_FLAG_MS     = 50;
 static constexpr unsigned long CAP_NOISE_HOLD_MAX_MS = 500;
 static constexpr unsigned long CAP_RETRY_MS = 2000;  // re-init interval when lost
 static constexpr unsigned long CAP_CFG_CHECK_MS = 1000; // chip-reset detector
+// Stuck-ON guard. The chip's continuous automatic recalibration is
+// suspended while a touch is reported, so if environmental drift pushes
+// the delta over the threshold and it never clears, nothing resets it.
+// A touch held longer than this forces a CS3 recalibration. If it was a
+// real held hand, delta falls to ~0 (reports OFF) and on release the
+// chip's negative-delta recalibration (~16 samples, ~0.6 s) re-baselines
+// automatically. Set above the longest expected hold (currently ~1 min).
+static constexpr unsigned long CAP_STUCK_MS = 60000;
 // CAP1203 sensitivity, user-facing n in 1..32 (1x steps). Higher = more
 // sensitive. 32 is the default (= the old fixed hw 32x / threshold 64);
 // see capSensMap for how the steps are emulated.
@@ -117,7 +125,7 @@ static_assert(NODE_ID >= 1 && NODE_ID <= 6, "NODE_ID must be 1..6");
 static uint8_t ETH_MAC[] = {0x02, 0x00, 0xC3, 0x53, 0x00, (uint8_t)NODE_ID};
 
 // Host = the Mac's wired adapter (en5) on the direct switch link.
-static const IPAddress UDP_HOST_IP(192, 168, 50, 1);
+static const IPAddress UDP_HOST_IP(192, 168, 50, 2);
 static constexpr uint16_t UDP_HOST_PORT   = 9000;   // OSC out
 static constexpr uint16_t UDP_LISTEN_PORT = 9001;   // commands in
 
@@ -176,8 +184,8 @@ static constexpr int UI_TOUCH_X   = 200;  // ON/OFF clear rect: x200..316
 static constexpr int UI_TOUCH_W   = 116;
 static constexpr int UI_HOLD_Y    = 40;
 static constexpr int UI_LINK_Y    = 62;
-static constexpr int UI_DESTCAP_Y = 76;   // "Dest" caption
-static constexpr int UI_DEST_Y    = 86;   // host:port, text size 3
+static constexpr int UI_DESTCAP_Y = 80;   // "Dest" caption
+static constexpr int UI_DEST_Y    = 90;   // host:port, text size 2
 static constexpr int UI_RX_Y      = 116;
 static constexpr int UI_COMP_Y    = 128;
 
@@ -458,7 +466,7 @@ static void uiDrawStatic()
     M5.Display.setTextColor(TFT_LIGHTGREY, TFT_BLACK);
     M5.Display.setCursor(4, UI_DESTCAP_Y);
     M5.Display.print("Dest");
-    M5.Display.setTextSize(3);
+    M5.Display.setTextSize(2);
     M5.Display.setTextColor(TFT_WHITE, TFT_BLACK);
     M5.Display.setCursor(4, UI_DEST_Y);
     M5.Display.printf("%s:%u", UDP_HOST_IP.toString().c_str(), UDP_HOST_PORT);
@@ -528,7 +536,7 @@ static void uiRefresh(unsigned long now)
     }
     if (strcmp(eth, prevEthField) != 0) {
         strcpy(prevEthField, eth);
-        drawField(4, UI_LINK_Y, 316, 8, 1,
+        drawField(4, UI_LINK_Y, 316, 16, 2,
                   ethHardwareOk ? TFT_LIGHTGREY : TFT_RED, eth);
     }
 
@@ -933,6 +941,8 @@ static bool readTouchRaw()
 #endif
 }
 
+static void recalibrate(const char *source);
+
 // Read the sensor and run the debounce. A raw HIGH is accepted after
 // TOUCH_ON_DEBOUNCE_MS; a raw LOW must hold for TOUCH_OFF_DEBOUNCE_MS plus
 // releaseHoldMs, so a touch keeps reporting ON (screen + OSC unchanged)
@@ -970,6 +980,15 @@ static void pollTouch(unsigned long now)
         }
         oscSendPending = true;
     }
+#if defined(TOUCH_CAP1203)
+    // A touch on this long is suspect (see CAP_STUCK_MS). recalibrate()
+    // re-seeds lastChangeMs, so this cannot fire continuously.
+    if (touched && (now - lastChangeMs) >= CAP_STUCK_MS) {
+        Serial.printf("STUCK ON for %lu s - forcing recal\n",
+                      (now - lastChangeMs) / 1000);
+        recalibrate("stuck");
+    }
+#endif
 }
 
 // Persist releaseHoldMs to flash (Preferences namespace "touch", key "relms").

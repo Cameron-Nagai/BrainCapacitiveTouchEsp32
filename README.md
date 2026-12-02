@@ -18,7 +18,7 @@ to the show-control applications:
 ## 1. System overview
 
 ```
- Podium 1..4                       Show computer (Mac, 192.168.50.1)
+ Podium 1..4                       Show computer (Mac, 192.168.50.2)
  ┌───────────────────────┐          ┌──────────────────────────────────────────┐
  │ AT42QT1011 touch pad  │          │  Node-RED  (UDP :9000 in)                │
  │        │ OUT          │   PoE    │     │                                    │
@@ -59,11 +59,12 @@ ends the moment one lifts.
 
 ## 2. Network
 
-Direct wired link, no DHCP server, all static:
+Direct wired link, all static. `192.168.50.1` is reserved for a router/gateway:
 
 | Device | IP | Notes |
 |---|---|---|
-| Mac wired adapter (`en5`, AX88179 USB Ethernet) | `192.168.50.1/24` | Set manually in System Settings → Network |
+| Router / gateway (reserved) | `192.168.50.1` | Boards' static fallback uses this as gateway/DNS; may provide DHCP |
+| Mac wired adapter (`en5`, AX88179 USB Ethernet) | `192.168.50.2/24` | Set manually in System Settings → Network |
 | Podium 1 board | `192.168.50.201` | MAC `02:00:C3:53:00:01` |
 | Podium 2 board | `192.168.50.202` | MAC `02:00:C3:53:00:02` |
 | Podium 3 board | `192.168.50.203` | MAC `02:00:C3:53:00:03` |
@@ -103,7 +104,7 @@ board's UDP 9001) power-cycles the sensor to recalibrate it.
 
 - Debounces the sensor (40 ms ON / 40 ms OFF — longer than one 35 ms CAP1203
   sensing cycle, so each change is confirmed by a second conversion) and
-  sends `/crt/<NODE_ID>/touch ,i 1|0` to `192.168.50.1:9000` on every change,
+  sends `/crt/<NODE_ID>/touch ,i 1|0` to `192.168.50.2:9000` on every change,
   repeated every 1 s as a keep-alive.
 - Optional **release hold** (default 0) keeps a touch ON for that much longer
   after the OFF debounce, so a brief hand lift doesn't register as a release.
@@ -175,7 +176,7 @@ $PIO device monitor            # 115200 baud serial log
 ```
 
 Flash one board at a time over USB-C, choosing `-e node1` … `-e node4` for
-the podium it will live in. The screen shows `Node N  Dest: 192.168.50.1:9000`
+the podium it will live in. The screen shows `Node N  Dest: 192.168.50.2:9000`
 so you can tell boards apart afterwards; label the cases too.
 
 Flashing on USB without the PoE base shows `W5500 NOT DETECTED` — that's
@@ -248,7 +249,7 @@ python3 network_control.py osc --node 2 --host 192.168.50.202 recalibrate
 ```
 
 The current DHCP/static fallback behavior and outgoing OSC host
-192.168.50.1:9000 are unchanged. This adds control/update endpoints, not
+192.168.50.2:9000 are unchanged. This adds control/update endpoints, not
 host discovery or support for nodes 5–6 in the separate Node-RED flow.
 
 #### Open Stage Control layout
@@ -381,7 +382,7 @@ Not implemented (deliberately open from the logic sheet): a finale timeout /
 
 ## 5. Bring-up checklist
 
-1. Mac `en5` set to `192.168.50.1/24`. Nothing else listening on UDP 9000.
+1. Mac `en5` set to `192.168.50.2/24`. Nothing else listening on UDP 9000.
 2. Start Node-RED, import/deploy the flow, confirm `udp in` says *listening*.
 3. Open the Debug sidebar; filter to **scene summary**.
 4. Power the boards on PoE, hands off the pads for ~1 s while they calibrate.
@@ -399,7 +400,7 @@ Not implemented (deliberately open from the logic sheet): a finale timeout /
 | `udp in` node shows an error / not listening | Something else owns port 9000 (`osc_listen.py`, `nc`). Quit it, redeploy. |
 | Board screen `W5500 NOT DETECTED` | Board not seated on the PoE base, or on USB power only. Expected during flashing. |
 | Board screen `Link: OFF` | Cable / switch / PoE problem. Firmware stops sending while link is off. |
-| `Computer: Fail` on screen / `OSC=FAIL` in serial | Board has link but 192.168.50.1 doesn't answer (Mac en5 not configured or not on this switch). Touch still works; sends retry every 5 s. |
+| `Computer: Fail` on screen / `OSC=FAIL` in serial | Board has link but 192.168.50.2 doesn't answer (Mac en5 not configured or not on this switch). Touch still works; sends retry every 5 s. |
 | `podium X offline` in debug with a hand on the pad | Node-RED hasn't heard from that board for `OFFLINE_MS`. Check the board's link line. With Sim injects this is normal after 5 s. |
 | Two boards flicker / one never appears | Two boards flashed with the same `-e nodeN` (duplicate IP + MAC). Reflash one. |
 | `CAP1203: NOT FOUND` on screen (`_cap` builds) | No/weak 3.3 V at the board's VCC pin, no common GND, or SDA/SCL swapped (yellow=GPIO1=SDA, blue=GPIO2=SCL). Wires must land on the board's 3.3 V-side pins, never the 5 V rail. |
