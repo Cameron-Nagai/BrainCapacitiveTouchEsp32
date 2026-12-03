@@ -1,0 +1,412 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Brain Controller</title>
+<style>
+  :root { --bg:#14161a; --panel:#1d2026; --edge:#2c313a; --txt:#d8dde6;
+          --dim:#8a93a3; --on:#39d98a; --off:#596275; --acc:#5aa9ff; --red:#ff5a6a; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--txt);
+         font:14px/1.45 -apple-system,"SF Mono",Menlo,monospace; }
+  header { display:flex; align-items:center; gap:14px; padding:12px 18px;
+           border-bottom:1px solid var(--edge); position:sticky; top:0;
+           background:var(--bg); z-index:5; }
+  h1 { font-size:16px; margin:0; }
+  h2 { font-size:12px; text-transform:uppercase; letter-spacing:.08em;
+       color:var(--dim); margin:0 0 8px; }
+  section { margin:16px 18px; padding:14px; background:var(--panel);
+            border:1px solid var(--edge); border-radius:8px; }
+  button { background:#262b33; color:var(--txt); border:1px solid var(--edge);
+           border-radius:6px; padding:5px 10px; cursor:pointer; font:inherit; }
+  button:hover { border-color:var(--acc); }
+  button.primary { background:var(--acc); color:#0b1522; font-weight:600; }
+  input,select { background:#12141a; color:var(--txt);
+           border:1px solid var(--edge); border-radius:5px;
+           padding:4px 7px; font:inherit; }
+  input:focus,select:focus { outline:none; border-color:var(--acc); }
+  table { border-collapse:collapse; width:100%; }
+  td,th { padding:5px 6px; text-align:left; vertical-align:middle;
+          border-bottom:1px solid var(--edge); }
+  th { color:var(--dim); font-size:11px; text-transform:uppercase; }
+  .nbadge { font-size:20px; font-weight:700; padding:2px 12px;
+            border-radius:6px; background:#262b33; }
+  .nbadge.fin { background:var(--red); color:#fff; }
+  #nodes { display:flex; gap:10px; flex-wrap:wrap; }
+  .node { flex:1; min-width:120px; background:#12141a;
+          border:1px solid var(--edge); border-radius:8px;
+          padding:10px; text-align:center; }
+  .node.on { border-color:var(--on); }
+  .node .dot { width:14px; height:14px; border-radius:50%;
+          background:var(--off); margin:4px auto 8px; }
+  .node.on .dot { background:var(--on); box-shadow:0 0 10px var(--on); }
+  .node .nm { color:var(--dim); font-size:11px; }
+  .node.on .nm { color:var(--on); }
+  .node button { margin:2px; padding:3px 8px; font-size:12px; }
+  .args { display:flex; flex-wrap:wrap; gap:4px; align-items:center; }
+  .arg { display:flex; gap:3px; align-items:center; background:#12141a;
+         border:1px solid var(--edge); border-radius:5px; padding:2px 4px; }
+  .arg input { width:150px; border:none; background:transparent; }
+  .arg select { border:none; background:transparent; padding:2px; }
+  .arg button { border:none; padding:0 4px; color:var(--red); }
+  .del { color:var(--red); }
+  #log { height:220px; overflow-y:auto; background:#0e1013;
+         border:1px solid var(--edge); border-radius:6px; padding:8px;
+         font-size:12px; white-space:pre-wrap; }
+  .help { color:var(--dim); font-size:12px; margin-top:8px; }
+  code { color:var(--acc); }
+  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+  .grow { flex:1; }
+  input.addr { width:280px; }
+  input.w90 { width:90px; } input.w60 { width:60px; } input.w140 { width:140px; }
+  .muted { color:var(--dim); }
+  .q { display:inline-flex; align-items:center; justify-content:center;
+       width:16px; height:16px; border-radius:50%; margin-left:6px;
+       background:#262b33; border:1px solid var(--edge); color:var(--dim);
+       font-size:11px; cursor:pointer; vertical-align:middle;
+       text-transform:none; letter-spacing:0; user-select:none; }
+  .q:hover { border-color:var(--acc); color:var(--acc); }
+  .info { display:none; margin:0 0 10px; padding:9px 11px;
+          background:#12141a; border:1px solid var(--edge);
+          border-left:3px solid var(--acc); border-radius:6px;
+          color:var(--txt); font-size:12.5px; text-transform:none;
+          letter-spacing:0; line-height:1.6; }
+  .info.open { display:block; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Brain Controller</h1>
+  <span class="nbadge" id="nbadge">N=0</span>
+  <span id="finale" class="muted"></span>
+  <span class="grow"></span>
+  <button onclick="resend()">Resend scene</button>
+  <button class="primary" onclick="save()">Save config</button>
+  <span id="savemsg" class="muted"></span>
+</header>
+
+<section>
+  <h2 data-info="Live view of every touch node (the M5Stack boards). A green dot means the node's hand-touch is currently ON after debouncing. <b>N</b> in the top bar is how many nodes are on right now. Use the <b>sim on/off</b> buttons to fake touches without hardware — simulated nodes are marked (sim) and won't be forced off by the offline watchdog.">Nodes</h2>
+  <div id="nodes"></div>
+</section>
+
+<section>
+  <h2 data-info="Global knobs.<br><b>listenPort</b> — UDP port the boards send <code>/crt/&lt;id&gt;/touch</code> to (9000 by default).<br><b>uiPort</b> — this web page's port (needs a restart).<br><b>nodeCount</b> — how many nodes exist (6).<br><b>releaseGraceMs</b> — a touch-off must hold this long before it counts, so flickery releases don't flap the scene.<br><b>offlineMs</b> — a node that stops sending packets this long while ON is forced OFF.<br><b>resendIntervalS</b> — the whole scene is re-emitted this often so late-starting apps catch up.">Settings</h2>
+  <div class="row" id="settings"></div>
+  <div class="help">listenPort = UDP port the boards send
+    <code>/crt/&lt;id&gt;/touch</code> to. uiPort changes need a restart.
+    resendIntervalS re-emits the whole scene so late apps catch up.</div>
+</section>
+
+<section>
+  <h2 data-info="Named OSC destinations — one {ip, port} per receiving app (brain, eyes, Resolume, ...). Rules reference targets by name, so changing a port here updates every rule that uses it. This replaces the TARGETS block in the Node-RED 'Route + Encode OSC' node.">Targets</h2>
+  <table id="targets"><thead>
+    <tr><th>Name</th><th>IP</th><th>Port</th><th></th></tr>
+  </thead><tbody></tbody></table>
+  <button onclick="addTarget()">+ target</button>
+</section>
+
+<section>
+  <h2 data-info="Messages sent <b>per node</b> — this is where each node's own on/off OSC messages live.<br><b>node</b>: a node number (1–6) or <code>any</code> (rule repeats for every node — use <code>{i}</code> in the address).<br><b>event</b>: <code>on</code> = node is touched, <code>off</code> = node released, <code>change</code> = only on transitions, <code>state</code> = every emit (pick values with <code>{state?on:off}</code>).<br><b>edge</b>: with on/off, fire only at the moment it changes instead of every emit.">Node rules <span class="muted">— fire per node on touch events</span></h2>
+  <table id="noderules"><thead>
+    <tr><th>On</th><th>Node</th><th>Event</th><th>Edge</th><th>Target</th>
+        <th>Address</th><th>Args</th><th></th></tr>
+  </thead><tbody></tbody></table>
+  <button onclick="addNodeRule()">+ node rule</button>
+  <div class="help"><b>event</b>: <code>on</code>/<code>off</code> fire while the
+    node is on/off (every emit) or only on the transition if
+    <b>edge</b> is checked. <code>change</code> fires only on transitions
+    (edge implied). <code>state</code> fires on every emit — use
+    <code>{state?onVal:offVal}</code> to pick values.</div>
+</section>
+
+<section>
+  <h2 data-info="Messages sent based on <b>how many</b> nodes are touched (N = 0–6) — the scene logic. Every time the state changes (or on each resend), each rule whose <b>when</b> field matches the current N fires.<br>Add one row per N value to send different messages per count — e.g. <code>when=0</code> → scene idle, <code>when=1</code> → stress3, <code>when=&gt;=4</code> → finale.<br>Use <code>{n}</code>, <code>{ncap}</code>, <code>{finale}</code> or arithmetic like <code>{4-n}</code> in args.">Count rules <span class="muted">— fire on every emit when N matches</span></h2>
+  <table id="countrules"><thead>
+    <tr><th>On</th><th>When N</th><th>Target</th><th>Address</th>
+        <th>Args</th><th></th></tr>
+  </thead><tbody></tbody></table>
+  <button onclick="addCountRule()">+ count rule</button>
+  <div class="help"><b>when</b>: <code>*</code> <code>3</code> <code>1,3</code>
+    <code>1-3</code> <code>&gt;=4</code> <code>&lt;2</code></div>
+</section>
+
+<section>
+  <h2 data-info="Fire one arbitrary OSC message at any target right now — handy for checking a receiver is listening. Args are a JSON-ish list: <code>1, 0.5, &quot;hello&quot;, true</code> (ints → i, decimals → f, quoted → s, true/false → T/F).">Test send</h2>
+  <div class="row">
+    <select id="tsTarget"></select>
+    <input id="tsAddr" class="addr" placeholder="/osc/address">
+    <input id="tsArgs" class="addr" placeholder='args, e.g. 1 "hello" 0.5'>
+    <button onclick="testSend()">Send</button>
+  </div>
+</section>
+
+<section>
+  <h2 data-info="Variables you can use inside rule addresses and arg values. They are substituted when the rule fires: <code>{i}</code> node id, <code>{state}</code> that node's 0/1, <code>{n}</code> how many nodes are on, <code>{ncap}</code> n clamped to 4, <code>{finale}</code> 1 when all nodes are on. <code>{n?a:b}</code>-style ternaries pick between two values.">Template vars</h2>
+  <div class="help">
+    <code>{i}</code> node id &nbsp; <code>{state}</code> 0/1 &nbsp;
+    <code>{n}</code> count &nbsp; <code>{ncap}</code> min(n,4) &nbsp;
+    <code>{finale}</code> all-on 0/1 &nbsp; <code>{4-n}</code> arithmetic &nbsp;
+    <code>{state?a:b}</code> <code>{n?a:b}</code> <code>{finale?a:b}</code> ternary
+  </div>
+</section>
+
+<section>
+  <h2 data-info="Live stream of everything the controller does: <b>→</b> lines are OSC messages actually sent (target, ip:port, address, args); other lines are events like nodes going offline or config saves.">Log</h2>
+  <div id="log"></div>
+</section>
+
+<script>
+let config = null;
+let lastState = null;
+const $ = s => document.querySelector(s);
+const el = (t, c, html) => { const e = document.createElement(t);
+  if (c) e.className = c; if (html != null) e.innerHTML = html; return e; };
+
+async function api(p, method, body) {
+  const r = await fetch(p, { method: method || "GET",
+    headers: { "Content-Type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined });
+  return r.json();
+}
+
+// ------------------------------------------------------------ render
+function renderAll() {
+  renderSettings(); renderTargets(); renderNodeRules(); renderCountRules();
+  renderTestTargets();
+}
+
+function renderSettings() {
+  const s = $("#settings"); s.innerHTML = "";
+  for (const k of ["listenPort","uiPort","nodeCount","releaseGraceMs",
+                   "offlineMs","resendIntervalS"]) {
+    s.appendChild(el("label", null,
+      `${k} <input class="w90" data-set="${k}" value="${config[k]}">`));
+  }
+}
+
+function renderTargets() {
+  const tb = $("#targets tbody"); tb.innerHTML = "";
+  for (const [name, t] of Object.entries(config.targets)) {
+    const tr = el("tr");
+    tr.innerHTML = `<td>${esc(name)}</td>
+      <td><input class="w140" data-tg="${esc(name)}" data-f="ip" value="${esc(t.ip)}"></td>
+      <td><input class="w90" data-tg="${esc(name)}" data-f="port" value="${t.port}"></td>
+      <td><button class="del" onclick="delTarget('${esc(name)}')">×</button></td>`;
+    tb.appendChild(tr);
+  }
+}
+
+function argChips(args) {
+  const wrap = el("div", "args");
+  (args || []).forEach((a, idx) => {
+    const chip = el("span", "arg");
+    chip.innerHTML = `<select>${["int","float","string","bool"].map(t =>
+      `<option ${t===a.type?"selected":""}>${t}</option>`).join("")}</select>
+      <input value="${esc(a.value)}" placeholder="value">
+      <button title="remove">×</button>`;
+    chip.querySelector("select").onchange = e => a.type = e.target.value;
+    chip.querySelector("input").oninput = e => a.value = e.target.value;
+    chip.querySelector("button").onclick = () =>
+      { args.splice(idx,1); renderAll(); };
+    wrap.appendChild(chip);
+  });
+  const add = el("button", null, "+arg");
+  add.onclick = () => { args.push({type:"int",value:"0"}); renderAll(); };
+  wrap.appendChild(add);
+  return wrap;
+}
+
+function renderNodeRules() {
+  const tb = $("#noderules tbody"); tb.innerHTML = "";
+  config.nodeRules.forEach((r, i) => {
+    r.args = r.args || [];
+    const tr = el("tr");
+    tr.innerHTML = `<td><input type="checkbox" ${r.enabled?"checked":""} data-k="enabled"></td>
+      <td><input class="w60" value="${r.node}" data-k="node"></td>
+      <td><select data-k="event">${["on","off","change","state"].map(e =>
+        `<option ${e===r.event?"selected":""}>${e}</option>`).join("")}</select></td>
+      <td><input type="checkbox" ${r.edge?"checked":""} data-k="edge"></td>
+      <td><select data-k="target">${targetOptions(r.target)}</select></td>
+      <td><input class="addr" value="${esc(r.address)}" data-k="address"></td>`;
+    const td = el("td"); td.appendChild(argChips(r.args)); tr.appendChild(td);
+    const del = el("td");
+    del.innerHTML = `<button class="del">×</button>`;
+    del.querySelector("button").onclick = () =>
+      { config.nodeRules.splice(i,1); renderAll(); };
+    tr.appendChild(del);
+    tr.querySelectorAll("[data-k]").forEach(inp => {
+      inp.onchange = () => r[inp.dataset.k] =
+        inp.type === "checkbox" ? inp.checked : inp.value;
+    });
+    tb.appendChild(tr);
+  });
+}
+
+function renderCountRules() {
+  const tb = $("#countrules tbody"); tb.innerHTML = "";
+  config.countRules.forEach((r, i) => {
+    r.args = r.args || [];
+    const tr = el("tr");
+    tr.innerHTML = `<td><input type="checkbox" ${r.enabled?"checked":""} data-k="enabled"></td>
+      <td><input class="w60" value="${esc(r.when)}" data-k="when"></td>
+      <td><select data-k="target">${targetOptions(r.target)}</select></td>
+      <td><input class="addr" value="${esc(r.address)}" data-k="address"></td>`;
+    const td = el("td"); td.appendChild(argChips(r.args)); tr.appendChild(td);
+    const del = el("td");
+    del.innerHTML = `<button class="del">×</button>`;
+    del.querySelector("button").onclick = () =>
+      { config.countRules.splice(i,1); renderAll(); };
+    tr.appendChild(del);
+    tr.querySelectorAll("[data-k]").forEach(inp => {
+      inp.onchange = () => r[inp.dataset.k] =
+        inp.type === "checkbox" ? inp.checked : inp.value;
+    });
+    tb.appendChild(tr);
+  });
+}
+
+function targetOptions(sel) {
+  return Object.keys(config.targets).map(n =>
+    `<option ${n===sel?"selected":""}>${n}</option>`).join("");
+}
+function renderTestTargets() {
+  $("#tsTarget").innerHTML = targetOptions($("#tsTarget").value);
+}
+function renderState(st) {
+  lastState = st;
+  const b = $("#nbadge");
+  b.textContent = "N=" + st.n;
+  const fin = st.n >= config.nodeCount && config.nodeCount > 0;
+  b.classList.toggle("fin", fin);
+  $("#finale").textContent = fin ? "FINALE" : "";
+  const wrap = $("#nodes"); wrap.innerHTML = "";
+  st.nodes.forEach(nd => {
+    const d = el("div", "node" + (nd.effective ? " on" : ""));
+    d.innerHTML = `<div class="nm">NODE ${nd.id}${nd.sim?" (sim)":""}</div>
+      <div class="dot"></div>`;
+    const btns = el("div");
+    const on = el("button", null, "sim on");
+    on.onclick = () => api("/api/sim", "POST", {node:nd.id, touched:true});
+    const off = el("button", null, "sim off");
+    off.onclick = () => api("/api/sim", "POST", {node:nd.id, touched:false});
+    btns.append(on, off); d.appendChild(btns);
+    wrap.appendChild(d);
+  });
+}
+
+function addLog(msg) {
+  const l = $("#log");
+  const d = new Date();
+  l.appendChild(el("div", null,
+    `<span class="muted">${d.toLocaleTimeString()}</span> ${esc(msg)}`));
+  l.scrollTop = l.scrollHeight;
+  while (l.children.length > 200) l.removeChild(l.firstChild);
+}
+
+// ------------------------------------------------------------ actions
+function addTarget() {
+  const name = prompt("target name:");
+  if (name && !config.targets[name]) {
+    config.targets[name] = { ip: "127.0.0.1", port: 8000 };
+    renderAll();
+  }
+}
+function delTarget(n) { delete config.targets[n]; renderAll(); }
+function addNodeRule() {
+  config.nodeRules.push({ enabled:true, node:"any", event:"on", edge:true,
+    target:Object.keys(config.targets)[0]||"", address:"/new/address",
+    args:[{type:"int",value:"1"}] });
+  renderAll();
+}
+function addCountRule() {
+  config.countRules.push({ enabled:true, when:"*",
+    target:Object.keys(config.targets)[0]||"", address:"/new/address",
+    args:[{type:"int",value:"{n}"}] });
+  renderAll();
+}
+
+function collect() {
+  document.querySelectorAll("[data-set]").forEach(i =>
+    config[i.dataset.set] = +i.value);
+  document.querySelectorAll("[data-tg]").forEach(i =>
+    config.targets[i.dataset.tg][i.dataset.f] =
+      i.dataset.f === "port" ? +i.value : i.value);
+}
+
+async function save() {
+  collect();
+  const r = await api("/api/config", "POST", config);
+  $("#savemsg").textContent = r.ok ? "saved ✓" : "error";
+  setTimeout(() => $("#savemsg").textContent = "", 2000);
+}
+
+// Auto-save: any edit inside a section applies ~0.8s after you stop.
+let saveTimer = null;
+function scheduleSave() {
+  $("#savemsg").textContent = "editing…";
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(save, 800);
+}
+document.addEventListener("input", e => {
+  if (e.target.closest("section")) scheduleSave();
+});
+document.addEventListener("change", e => {
+  if (e.target.closest("section")) scheduleSave();
+});
+document.addEventListener("click", e => {
+  const b = e.target.closest("button");
+  if (b && b.closest("section") &&
+      !b.classList.contains("q")) scheduleSave();
+});
+function resend() { api("/api/resend", "POST", {}); }
+function testSend() {
+  const raw = $("#tsArgs").value.trim();
+  let args = [];
+  try { args = raw ? JSON.parse("[" + raw + "]") : []; } catch { }
+  api("/api/send", "POST", { target: $("#tsTarget").value,
+    address: $("#tsAddr").value, args });
+}
+
+function esc(s) { return String(s == null ? "" : s)
+  .replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/"/g,"&quot;"); }
+
+// "?" badge after each section heading -> toggles an info panel
+(function () {
+  document.querySelectorAll("section").forEach(sec => {
+    const h = sec.querySelector("h2");
+    const txt = h && h.dataset.info;
+    if (!txt) return;
+    const q = el("span", "q", "?");
+    q.title = "what is this?";
+    const panel = el("div", "info", txt);
+    q.onclick = e => { e.stopPropagation();
+      panel.classList.toggle("open"); };
+    h.appendChild(q);
+    h.after(panel);
+  });
+  document.addEventListener("click", () =>
+    document.querySelectorAll(".info.open").forEach(p =>
+      p.classList.remove("open")));
+  document.querySelectorAll(".info").forEach(p =>
+    p.addEventListener("click", e => e.stopPropagation()));
+})();
+
+// ------------------------------------------------------------ boot
+(async () => {
+  config = await api("/api/config");
+  renderAll();
+  renderState(await api("/api/state"));
+  (await api("/api/log")).forEach(e => addLog(e.msg));
+  const es = new EventSource("/api/events");
+  es.onmessage = ev => {
+    const d = JSON.parse(ev.data);
+    if (d.type === "state") renderState(d.state);
+    else if (d.type === "sent") addLog("→ " + d.entry.msg);
+    else if (d.type === "log") addLog(d.entry.msg);
+  };
+})();
+</script>
+</body>
+</html>

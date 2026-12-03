@@ -1,0 +1,50 @@
+#!/bin/bash
+# Brain Controller launcher.
+# Double-click the .app: this relaunches itself in a Terminal window
+# (closing that window kills the server), then starts node + opens the UI.
+
+APP_DIR="$(cd "$(dirname "$0")/../../.." && pwd)"
+
+if [ -z "$BRAIN_IN_TERMINAL" ]; then
+  export BRAIN_IN_TERMINAL=1
+  open -a Terminal "$0"
+  exit 0
+fi
+
+cd "$APP_DIR" || exit 1
+
+# Find node: PATH first, then the usual install spots on Intel + ARM macs.
+if ! command -v node >/dev/null 2>&1; then
+  for d in /opt/homebrew/bin /usr/local/bin \
+           "$HOME"/.nvm/versions/node/*/bin "$HOME"/.volta/bin \
+           "$HOME"/.local/bin; do
+    if [ -x "$d/node" ]; then PATH="$d:$PATH"; break; fi
+  done
+fi
+
+if ! command -v node >/dev/null 2>&1; then
+  echo "node not found — install Node.js (https://nodejs.org) and retry."
+  read -r -p "press return to close"
+  exit 1
+fi
+
+PORT=$(node -e 'try{console.log(require("./config.json").uiPort)}catch(e){console.log(8088)}' 2>/dev/null)
+[ -z "$PORT" ] && PORT=8088
+
+clear
+cat <<EOF
+====================================================
+   BRAIN CONTROLLER
+----------------------------------------------------
+   Web UI  :  http://localhost:$PORT
+   OSC in  :  UDP 9000  (/crt/<id>/touch)
+
+   The web UI will open in your browser.
+   CLOSE THIS WINDOW to stop the server.
+====================================================
+
+EOF
+
+( sleep 1.2; open "http://localhost:$PORT" ) &
+
+exec node server.js

@@ -1,0 +1,224 @@
+{
+  "listenPort": 9000,
+  "uiPort": 8088,
+  "nodeCount": 6,
+  "releaseGraceMs": 0,
+  "offlineMs": 5000,
+  "resendIntervalS": 10,
+  "targets": {
+    "state": {
+      "ip": "127.0.0.1",
+      "port": 8000
+    },
+    "brain": {
+      "ip": "127.0.0.1",
+      "port": 8001
+    },
+    "eyes": {
+      "ip": "127.0.0.1",
+      "port": 8002
+    },
+    "crt": {
+      "ip": "127.0.0.1",
+      "port": 8003
+    },
+    "podiums": {
+      "ip": "127.0.0.1",
+      "port": 8004
+    },
+    "pulse": {
+      "ip": "127.0.0.1",
+      "port": 8005
+    },
+    "resolume": {
+      "ip": "127.0.0.1",
+      "port": 7000
+    },
+    "SLStudio": {
+      "ip": "127.0.0.1",
+      "port": 8000
+    }
+  },
+  "nodeRules": [
+    {
+      "enabled": true,
+      "node": "any",
+      "event": "on",
+      "edge": false,
+      "target": "podiums",
+      "address": "/podium/{i}/screen",
+      "args": [
+        {
+          "type": "int",
+          "value": "{state?0:1}"
+        }
+      ]
+    },
+    {
+      "enabled": true,
+      "node": "any",
+      "event": "state",
+      "edge": false,
+      "target": "pulse",
+      "address": "/pulse/{i}/mode",
+      "args": [
+        {
+          "type": "string",
+          "value": "{state?heartbeat:white}"
+        }
+      ]
+    },
+    {
+      "enabled": true,
+      "node": "any",
+      "event": "change",
+      "edge": true,
+      "target": "resolume",
+      "address": "/composition/layers/{i}/clips/{state?2:1}/connect",
+      "args": [
+        {
+          "type": "int",
+          "value": "1"
+        }
+      ]
+    },
+    {
+      "enabled": true,
+      "node": "any",
+      "event": "on",
+      "edge": true,
+      "target": "SLStudio",
+      "address": "/lx/output/brightness",
+      "args": [
+        {
+          "type": "int",
+          "value": "1"
+        }
+      ]
+    },
+    {
+      "enabled": true,
+      "node": "any",
+      "event": "off",
+      "edge": true,
+      "target": "SLStudio",
+      "address": "/lx/output/brightness",
+      "args": [
+        {
+          "type": "int",
+          "value": "0"
+        }
+      ]
+    }
+  ],
+  "countRules": [
+    {
+      "enabled": true,
+      "when": "*",
+      "target": "state",
+      "address": "/brain/n",
+      "args": [
+        {
+          "type": "int",
+          "value": "{ncap}"
+        }
+      ]
+    },
+    {
+      "enabled": true,
+      "when": "*",
+      "target": "state",
+      "address": "/finale",
+      "args": [
+        {
+          "type": "int",
+          "value": "{finale}"
+        }
+      ]
+    },
+    {
+      "enabled": true,
+      "when": "*",
+      "target": "brain",
+      "address": "/brain/level",
+      "args": [
+        {
+          "type": "int",
+          "value": "{ncap}"
+        }
+      ]
+    },
+    {
+      "enabled": true,
+      "when": "0",
+      "target": "brain",
+      "address": "/brain/scene",
+      "args": [
+        {
+          "type": "string",
+          "value": "idle"
+        }
+      ]
+    },
+    {
+      "enabled": true,
+      "when": "1",
+      "target": "brain",
+      "address": "/brain/scene",
+      "args": [
+        {
+          "type": "string",
+          "value": "stress3"
+        }
+      ]
+    },
+    {
+      "enabled": true,
+      "when": "2",
+      "target": "brain",
+      "address": "/brain/scene",
+      "args": [
+        {
+          "type": "string",
+          "value": "stress2"
+        }
+      ]
+    },
+    {
+      "enabled": true,
+      "when": "3",
+      "target": "brain",
+      "address": "/brain/scene",
+      "args": [
+        {
+          "type": "string",
+          "value": "stress1"
+        }
+      ]
+    },
+    {
+      "enabled": true,
+      "when": ">=4",
+      "target": "brain",
+      "address": "/brain/scene",
+      "args": [
+        {
+          "type": "string",
+          "value": "finale"
+        }
+      ]
+    },
+    {
+      "enabled": true,
+      "when": "*",
+      "target": "eyes",
+      "address": "/eyes/stress",
+      "args": [
+        {
+          "type": "int",
+          "value": "{4-n}"
+        }
+      ]
+    }
+  ]
+}
