@@ -220,5 +220,15 @@
         }
       ]
     }
+  ],
+  "input": {
+    "pattern": "/crt/{i}/touch",
+    "argIndex": 0
+  },
+  "inputs": [
+    {
+      "pattern": "/crt/{i}/touch",
+      "argIndex": 0
+    }
   ]
 }

@@ -92,6 +92,14 @@
 </section>
 
 <section>
+  <h2 data-info="Which incoming OSC message counts as a node touch. Put <code>{i}</code> where the node id goes — e.g. <code>/crt/{i}/touch</code> matches <code>/crt/3/touch</code> as node 3.<br><b>arg index</b> picks which message argument is the on/off value (0 = first arg). Nonzero numbers, true, and any string other than &quot;0&quot;/&quot;false&quot; count as ON.<br>Everything else arriving on the listen port is ignored.">OSC Input</h2>
+  <table id="inputs"><thead>
+    <tr><th>Address pattern</th><th>Arg index</th><th></th></tr>
+  </thead><tbody></tbody></table>
+  <button onclick="addInput()">+ input</button>
+</section>
+
+<section>
   <h2 data-info="Global knobs.<br><b>listenPort</b> — UDP port the boards send <code>/crt/&lt;id&gt;/touch</code> to (9000 by default).<br><b>uiPort</b> — this web page's port (needs a restart).<br><b>nodeCount</b> — how many nodes exist (6).<br><b>releaseGraceMs</b> — a touch-off must hold this long before it counts, so flickery releases don't flap the scene.<br><b>offlineMs</b> — a node that stops sending packets this long while ON is forced OFF.<br><b>resendIntervalS</b> — the whole scene is re-emitted this often so late-starting apps catch up.">Settings</h2>
   <div class="row" id="settings"></div>
   <div class="help">listenPort = UDP port the boards send
@@ -173,8 +181,30 @@ async function api(p, method, body) {
 
 // ------------------------------------------------------------ render
 function renderAll() {
-  renderSettings(); renderTargets(); renderNodeRules(); renderCountRules();
-  renderTestTargets();
+  renderInput(); renderSettings(); renderTargets(); renderNodeRules();
+  renderCountRules(); renderTestTargets();
+}
+
+function renderInput() {
+  config.inputs = config.inputs || [];
+  const tb = $("#inputs tbody"); tb.innerHTML = "";
+  config.inputs.forEach((inp, i) => {
+    const tr = el("tr");
+    tr.innerHTML = `<td><input class="addr" value="${esc(inp.pattern)}"></td>
+      <td><input class="w60" value="${inp.argIndex}"></td>
+      <td><button class="del">×</button></td>`;
+    const [p, a] = tr.querySelectorAll("input");
+    p.oninput = () => inp.pattern = p.value;
+    a.oninput = () => inp.argIndex = +a.value;
+    tr.querySelector("button").onclick = () =>
+      { config.inputs.splice(i, 1); renderAll(); };
+    tb.appendChild(tr);
+  });
+}
+function addInput() {
+  config.inputs = config.inputs || [];
+  config.inputs.push({ pattern: "/crt/{i}/touch", argIndex: 0 });
+  renderAll();
 }
 
 function renderSettings() {

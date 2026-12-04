@@ -24,6 +24,9 @@ function defaultConfig() {
     releaseGraceMs: 500,
     offlineMs: 5000,
     resendIntervalS: 10,
+    // incoming OSC: {i} marks the node id in the address; argIndex picks
+    // which argument carries the on/off value (nonzero/true = on).
+    inputs: [{ pattern: "/crt/{i}/touch", argIndex: 0 }],
     targets: {
       state:    { ip: "127.0.0.1", port: 8000 },
       brain:    { ip: "127.0.0.1", port: 8001 },
@@ -80,6 +83,37 @@ try {
   fs.writeFileSync(CONFIG_PATH, JSON.stringify(config, null, 2));
 }
 const NCAP = 4; // scenes defined for 0..4 (matches the node-red flow)
+// migrate single-pattern configs to the list form
+if (!config.inputs) {
+  config.inputs = [config.input || { pattern: "/crt/{i}/touch", argIndex: 0 }];
+}
+
+// Build a regex per input pattern: literal text with {i} -> node id.
+let inputRes = [];
+function compileInput() {
+  const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  inputRes = config.inputs.map(inp => ({
+    re: new RegExp("^" + String(inp.pattern || "")
+         .split("{i}").map(esc).join("(\\d+)") + "$"),
+    argIndex: inp.argIndex || 0,
+  }));
+}
+compileInput();
+
+function parseInput(buf) {
+  const m = osc.decode(buf);
+  if (!m) return null;
+  for (const inp of inputRes) {
+    const mm = inp.re.exec(m.address);
+    if (!mm) continue;
+    const v = m.args[inp.argIndex];
+    const touched = typeof v === "number" ? v !== 0
+                  : typeof v === "boolean" ? v
+                  : v != null && v !== "0" && v !== "false";
+    return { id: +mm[1], touched };
+  }
+  return null;
+}
 
 // ------------------------------------------------------------------ state
 const nodes = {}; // id -> {raw, effective, lastSeen, timer, sim}
@@ -263,15 +297,12 @@ function bindUdp() {
   if (udpInSock) { try { udpInSock.close(); } catch { /* not bound */ } }
   const sock = dgram.createSocket("udp4");
   sock.on("message", buf => {
-    const m = osc.decode(buf);
-    if (!m) return;
-    const mm = /^\/crt\/(\d+)\/touch$/.exec(m.address);
-    if (!mm || typeof m.args[0] !== "number") return;
-    applyTouch(+mm[1], m.args[0] !== 0);
+    const t = parseInput(buf);
+    if (t) applyTouch(t.id, t.touched);
   });
   sock.on("error", e => log(`udp in error: ${e.message}`));
   sock.bind(config.listenPort, () =>
-    log(`listening for /crt/<id>/touch on UDP ${config.listenPort}`));
+    log(`listening for ${config.inputs.map(i => i.pattern).join(", ")} on UDP ${config.listenPort}`));
   udpInSock = sock;
 }
 bindUdp();
@@ -326,6 +357,10 @@ const server = http.createServer((req, res) => {
     return readBody(body => {
       const old = { listenPort: config.listenPort, nodeCount: config.nodeCount };
       config = body;
+      if (!config.inputs) {
+        config.inputs = [config.input || { pattern: "/crt/{i}/touch", argIndex: 0 }];
+      }
+      compileInput();
       fs.writeFileSync(CONFIG_PATH, JSON.stringify(config, null, 2));
       if (config.nodeCount !== old.nodeCount) resetNodes();
       if (config.listenPort !== old.listenPort) bindUdp();
