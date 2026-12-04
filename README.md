@@ -18,7 +18,7 @@ to the show-control applications:
 ## 1. System overview
 
 ```
- Podium 1..4                       Show computer (Mac, 192.168.50.2)
+ Podium 1..4                       Show computer (Mac, 192.168.0.39)
  ┌───────────────────────┐          ┌──────────────────────────────────────────┐
  │ AT42QT1011 touch pad  │          │  Node-RED  (UDP :9000 in)                │
  │        │ OUT          │   PoE    │     │                                    │
@@ -59,20 +59,22 @@ ends the moment one lifts.
 
 ## 2. Network
 
-Direct wired link, all static. `192.168.50.1` is reserved for a router/gateway:
+Direct wired link, all static. `192.168.0.1` is the router/gateway:
 
 | Device | IP | Notes |
 |---|---|---|
-| Router / gateway (reserved) | `192.168.50.1` | Boards' static fallback uses this as gateway/DNS; may provide DHCP |
-| Mac wired adapter (`en5`, AX88179 USB Ethernet) | `192.168.50.2/24` | Set manually in System Settings → Network |
-| Podium 1 board | `192.168.50.201` | MAC `02:00:C3:53:00:01` |
-| Podium 2 board | `192.168.50.202` | MAC `02:00:C3:53:00:02` |
-| Podium 3 board | `192.168.50.203` | MAC `02:00:C3:53:00:03` |
-| Podium 4 board | `192.168.50.204` | MAC `02:00:C3:53:00:04` |
+| Router / gateway | `192.168.0.1` | Boards' static config uses this as gateway/DNS |
+| Mac wired adapter (`en8`, USB 10/100/1000 LAN) | `192.168.0.39/24` | Set manually in System Settings → Network |
+| Podium 1 board | `192.168.0.201` | MAC `02:00:C3:53:00:01` |
+| Podium 2 board | `192.168.0.202` | MAC `02:00:C3:53:00:02` |
+| Podium 3 board | `192.168.0.203` | MAC `02:00:C3:53:00:03` |
+| Podium 4 board | `192.168.0.204` | MAC `02:00:C3:53:00:04` |
+| Podium 5 board | `192.168.0.205` | MAC `02:00:C3:53:00:05` |
+| Podium 6 board | `192.168.0.206` | MAC `02:00:C3:53:00:06` |
 
-Boards try DHCP for 10 s first, then fall back to the static address above.
-A PoE switch connects everything; the boards are powered by PoE through the
-M5Stack Base LAN PoE.
+Boards are always static — there is no DHCP client, so their addresses
+never drift even though the router may serve DHCP. A PoE switch connects
+everything; the boards are powered by PoE through the M5Stack Base LAN PoE.
 
 | UDP port | Direction | Purpose |
 |---|---|---|
@@ -104,7 +106,7 @@ board's UDP 9001) power-cycles the sensor to recalibrate it.
 
 - Debounces the sensor (40 ms ON / 40 ms OFF — longer than one 35 ms CAP1203
   sensing cycle, so each change is confirmed by a second conversion) and
-  sends `/crt/<NODE_ID>/touch ,i 1|0` to `192.168.50.2:9000` on every change,
+  sends `/crt/<NODE_ID>/touch ,i 1|0` to `192.168.0.39:9000` on every change,
   repeated every 1 s as a keep-alive.
 - Optional **release hold** (default 0) keeps a touch ON for that much longer
   after the OFF debounce, so a brief hand lift doesn't register as a release.
@@ -124,10 +126,10 @@ which derives everything that must be unique:
 
 | Env | `NODE_ID` | OSC address | MAC last byte | Static IP |
 |---|---|---|---|---|
-| `node1` | 1 | `/crt/1/touch` | `:01` | 192.168.50.201 |
-| `node2` | 2 | `/crt/2/touch` | `:02` | 192.168.50.202 |
-| `node3` | 3 | `/crt/3/touch` | `:03` | 192.168.50.203 |
-| `node4` | 4 | `/crt/4/touch` | `:04` | 192.168.50.204 |
+| `node1` | 1 | `/crt/1/touch` | `:01` | 192.168.0.201 |
+| `node2` | 2 | `/crt/2/touch` | `:02` | 192.168.0.202 |
+| `node3` | 3 | `/crt/3/touch` | `:03` | 192.168.0.203 |
+| `node4` | 4 | `/crt/4/touch` | `:04` | 192.168.0.204 |
 
 ### CAP1203 (Qwiic) variant
 
@@ -176,12 +178,12 @@ $PIO device monitor            # 115200 baud serial log
 ```
 
 Flash one board at a time over USB-C, choosing `-e node1` … `-e node4` for
-the podium it will live in. The screen shows `Node N  Dest: 192.168.50.2:9000`
+the podium it will live in. The screen shows `Node N  Dest: 192.168.0.39:9000`
 so you can tell boards apart afterwards; label the cases too.
 
 Flashing on USB without the PoE base shows `W5500 NOT DETECTED` — that's
 expected. Once the board is on its base and PoE, the line changes to
-`Link: ON  IP: 192.168.50.20N`.
+`Link: ON  IP: 192.168.0.20N`.
 
 ### Ethernet firmware updates and OSC control (nodes 1–6)
 
@@ -196,7 +198,7 @@ From `cores3-eth-test/`, with Python 3, OpenSSL and PlatformIO installed:
 ```bash
 python3 network_control.py upload --node 2
 python3 network_control.py upload --node all
-python3 network_control.py upload --node 2 --host 192.168.50.202
+python3 network_control.py upload --node 2 --host 192.168.0.202
 python3 -m unittest -v test_network_control
 ```
 
@@ -219,11 +221,11 @@ another trusted host. Only the public key is embedded in
 `src/ethernet_update.h`. A new unrelated key will not authorize updates;
 key replacement needs an update signed by the old key or a USB flash.
 No key or password is sent over the network. All-board updates run
-sequentially and stop at the first failure. They use .201–.206; for DHCP
-addresses, update nodes individually with `--host`.
+sequentially and stop at the first failure. They use 192.168.0.201–.206;
+for boards on other addresses, update nodes individually with `--host`.
 
 OSC messages are received on UDP 9001. Send individual commands to a board's
-IP, or `/crt/all/...` to the subnet broadcast address (192.168.50.255 for
+IP, or `/crt/all/...` to the subnet broadcast address (192.168.0.255 for
 this installation). Broadcast may be blocked by the LAN; alternatively
 unicast the all-address message to each board. OSC controls are not
 authenticated: keep UDP 9001 on a trusted installation LAN.
@@ -245,12 +247,12 @@ UDP delivery is unacknowledged. The existing UDP text commands still work.
 python3 network_control.py osc --node 2 sensitivity 16
 python3 network_control.py osc --node all release_hold 0
 python3 network_control.py osc --node all recalibrate
-python3 network_control.py osc --node 2 --host 192.168.50.202 recalibrate
+python3 network_control.py osc --node 2 --host 192.168.0.202 recalibrate
 ```
 
-The current DHCP/static fallback behavior and outgoing OSC host
-192.168.50.2:9000 are unchanged. This adds control/update endpoints, not
-host discovery or support for nodes 5–6 in the separate Node-RED flow.
+Boards use static 192.168.0.201–.206 addressing and send OSC to host
+192.168.0.39:9000. This adds control/update endpoints, not host discovery
+or support for nodes 5–6 in the separate Node-RED flow.
 
 #### Open Stage Control layout
 
@@ -289,7 +291,7 @@ reflect their stored sensitivity/release-hold values — treat them as
 python3 cores3-eth-test/tools/osc_listen.py 9000      # or: nc -ul 9000
 
 # Send a recalibrate command to podium 2
-echo recal | nc -u -w1 192.168.50.202 9001
+echo recal | nc -u -w1 192.168.0.202 9001
 ```
 
 ---
@@ -382,11 +384,11 @@ Not implemented (deliberately open from the logic sheet): a finale timeout /
 
 ## 5. Bring-up checklist
 
-1. Mac `en5` set to `192.168.50.2/24`. Nothing else listening on UDP 9000.
+1. Mac `en8` set to `192.168.0.39/24`. Nothing else listening on UDP 9000.
 2. Start Node-RED, import/deploy the flow, confirm `udp in` says *listening*.
 3. Open the Debug sidebar; filter to **scene summary**.
 4. Power the boards on PoE, hands off the pads for ~1 s while they calibrate.
-   Each screen should show `TOUCH: OFF`, `Link: ON  IP: 192.168.50.20N`.
+   Each screen should show `TOUCH: OFF`, `Link: ON  IP: 192.168.0.20N`.
 5. Touch each pad in turn: Podium State status should go `N=1 [1 0 0 0]` etc.
    and the summary line should name the right podium. If a pad maps to the
    wrong podium number, that board was flashed with the wrong `-e nodeN`.
@@ -400,11 +402,11 @@ Not implemented (deliberately open from the logic sheet): a finale timeout /
 | `udp in` node shows an error / not listening | Something else owns port 9000 (`osc_listen.py`, `nc`). Quit it, redeploy. |
 | Board screen `W5500 NOT DETECTED` | Board not seated on the PoE base, or on USB power only. Expected during flashing. |
 | Board screen `Link: OFF` | Cable / switch / PoE problem. Firmware stops sending while link is off. |
-| `Computer: Fail` on screen / `OSC=FAIL` in serial | Board has link but 192.168.50.2 doesn't answer (Mac en5 not configured or not on this switch). Touch still works; sends retry every 5 s. |
+| `Computer: Fail` on screen / `OSC=FAIL` in serial | Board has link but 192.168.0.39 doesn't answer (Mac en8 not configured or not on this switch). Touch still works; sends retry every 5 s. |
 | `podium X offline` in debug with a hand on the pad | Node-RED hasn't heard from that board for `OFFLINE_MS`. Check the board's link line. With Sim injects this is normal after 5 s. |
 | Two boards flicker / one never appears | Two boards flashed with the same `-e nodeN` (duplicate IP + MAC). Reflash one. |
 | `CAP1203: NOT FOUND` on screen (`_cap` builds) | No/weak 3.3 V at the board's VCC pin, no common GND, or SDA/SCL swapped (yellow=GPIO1=SDA, blue=GPIO2=SCL). Wires must land on the board's 3.3 V-side pins, never the 5 V rail. |
 | Touch holds fine on USB but drops after a few seconds on PoE only | Board is floating (PoE is isolated) so the visitor has no ground return. Confirmed by touching board GND with the other hand fixing it. Fix: conductive plate under the standing platform wired to board GND, bond metal frame to GND, common earth for all podiums. Not a firmware/sensor issue. |
-| Touch stuck ON after power-up | Hand was on the pad during calibration. Press **RECAL** on the screen or `echo recal \| nc -u -w1 192.168.50.20N 9001`. |
+| Touch stuck ON after power-up | Hand was on the pad during calibration. Press **RECAL** on the screen or `echo recal \| nc -u -w1 192.168.0.20N 9001`. |
 | Edits to a function node do nothing | Not deployed yet — click **Deploy**. |
 # BrainCapacitiveTouchEsp32

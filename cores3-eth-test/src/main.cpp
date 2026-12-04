@@ -124,20 +124,18 @@ static_assert(NODE_ID >= 1 && NODE_ID <= 6, "NODE_ID must be 1..6");
 // non-const uint8_t*, so this must not be const.
 static uint8_t ETH_MAC[] = {0x02, 0x00, 0xC3, 0x53, 0x00, (uint8_t)NODE_ID};
 
-// Host = the Mac's wired adapter (en5) on the direct switch link.
-static const IPAddress UDP_HOST_IP(192, 168, 50, 2);
+// Host = the Mac's wired USB Ethernet adapter on the switch link.
+static const IPAddress UDP_HOST_IP(192, 168, 0, 39);
 static constexpr uint16_t UDP_HOST_PORT   = 9000;   // OSC out
 static constexpr uint16_t UDP_LISTEN_PORT = 9001;   // commands in
 
-// Static fallback if DHCP fails (no DHCP server on the Mac<->switch<->board link).
-// Per-board last byte .201-.204 comes from NODE_ID.
-static const IPAddress STATIC_IP(192, 168, 50, 200 + NODE_ID);
-static const IPAddress STATIC_GATEWAY(192, 168, 50, 1);
-static const IPAddress STATIC_DNS(192, 168, 50, 1);
+// Static address on the show LAN. No DHCP client: the link's router may
+// serve DHCP, and boards must keep deterministic .201-.206 addresses.
+// Per-board last byte .201-.206 comes from NODE_ID.
+static const IPAddress STATIC_IP(192, 168, 0, 200 + NODE_ID);
+static const IPAddress STATIC_GATEWAY(192, 168, 0, 1);
+static const IPAddress STATIC_DNS(192, 168, 0, 1);
 static const IPAddress STATIC_SUBNET(255, 255, 255, 0);
-
-static constexpr unsigned long DHCP_TIMEOUT_MS          = 10000;
-static constexpr unsigned long DHCP_RESPONSE_TIMEOUT_MS = 4000;
 
 // ------------------------------- timing -------------------------------------
 // Stable-raw windows. 40 ms spans more than one 35 ms CAP1203 sensing cycle,
@@ -1212,9 +1210,9 @@ void setup()
     digitalWrite(PIN_ETH_RST, HIGH);
     delay(200);
 
-    // Try DHCP first; begin() also performs chip detection internally.
-    int dhcpResult = Ethernet.begin(ETH_MAC, DHCP_TIMEOUT_MS,
-                                    DHCP_RESPONSE_TIMEOUT_MS);
+    // Static addressing; begin() also performs chip detection internally.
+    Ethernet.begin(ETH_MAC, STATIC_IP, STATIC_DNS, STATIC_GATEWAY,
+                   STATIC_SUBNET);
 
     Serial.printf("W5500 hardware status: %s\n", hardwareStatusName());
 
@@ -1223,14 +1221,6 @@ void setup()
         Serial.println("W5500 NOT DETECTED - check seating/pins");
     } else {
         ethHardwareOk = true;
-        if (dhcpResult == 0) {
-            Serial.println("DHCP failed - falling back to static IP");
-            Ethernet.begin(ETH_MAC, STATIC_IP, STATIC_DNS, STATIC_GATEWAY,
-                           STATIC_SUBNET);
-            dhcpActive = false;
-        } else {
-            dhcpActive = true;
-        }
         // A send to a host that doesn't answer ARP blocks endPacket() until the
         // W5500 gives up: default 200 ms x 8 retries ~ 1.8 s. Cap it at ~150 ms.
         // Set after the last begin() so no chip init can reset the registers.

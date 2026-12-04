@@ -24,7 +24,7 @@ import json
 import os
 
 NODES = range(1, 7)                       # podiums 1..6
-IP = {n: "192.168.50.2%02d" % n for n in NODES}
+IP = {n: "192.168.0.2%02d" % n for n in NODES}
 TARGET = {n: "%s:9001" % IP[n] for n in NODES}
 ALL_TARGETS = [TARGET[n] for n in NODES]  # unicast to all six, no broadcast
 

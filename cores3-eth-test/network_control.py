@@ -84,7 +84,7 @@ def main():
                      default=pathlib.Path.home() / ".platformio/penv/bin/pio")
     osc = sub.add_parser("osc", help="send a single OSC message on UDP 9001")
     osc.add_argument("--node", choices=["all"] + list("123456"), required=True)
-    osc.add_argument("--host", help="board IP or subnet broadcast address")
+    osc.add_argument("--host", help="board IP or subnet broadcast address (default 192.168.0.20N)")
     osc.add_argument("command", choices=["sensitivity", "release_hold", "recalibrate"])
     osc.add_argument("value", type=int, nargs="?")
     args = parser.parse_args()
@@ -93,14 +93,14 @@ def main():
             parser.error("--host requires a single node")
         nodes = range(1, 7) if args.node == "all" else [int(args.node)]
         for node in nodes:
-            upload(node, args.host or f"192.168.50.{200 + node}", args.key, args.pio)
+            upload(node, args.host or f"192.168.0.{200 + node}", args.key, args.pio)
     else:
         try:
             packet = osc_packet(args.node, args.command, args.value)
         except ValueError as error:
             parser.error(str(error))
-        host = args.host or ("192.168.50.255" if args.node == "all"
-                             else f"192.168.50.{200 + int(args.node)}")
+        host = args.host or ("192.168.0.255" if args.node == "all"
+                             else f"192.168.0.{200 + int(args.node)}")
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
             sock.sendto(packet, (host, 9001))
